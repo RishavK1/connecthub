@@ -1,0 +1,20 @@
+# Dedicated API project. Repository base remains the root.
+[build]
+  command = "node scripts/check-netlify.ts api"
+  publish = "infra/netlify/public"
+  functions = "infra/netlify/functions"
+
+[build.environment]
+  NODE_VERSION = "24"
+  PNPM_FLAGS = "--frozen-lockfile --ignore-scripts"
+
+[functions]
+  node_bundler = "esbuild"
+  included_files = ["infra/aws/supabase-root-2021.crt"]
+  external_node_modules = ["@nestjs/common", "@nestjs/core", "@nestjs/platform-express", "reflect-metadata"]
+
+[[redirects]]
+  from = "/*"
+  to = "/.netlify/functions/api/:splat"
+  status = 200
+  force = true

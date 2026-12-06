@@ -44,7 +44,7 @@ export async function readBody(req: IncomingMessage) {
   return decodeJson(await readRawBody(req), req.headers['content-type']);
 }
 
-export function inspectRequest(req: IncomingMessage, apiOrigin: string) {
+export function inspectRequest(req: IncomingMessage, apiOrigin: string, localFixture = false) {
   for (const name of ['authorization', 'host', 'origin', 'content-type', 'x-razorpay-signature', 'x-razorpay-event-id']) {
     if (req.rawHeaders.filter((_, index) => index % 2 === 0 && req.rawHeaders[index]?.toLowerCase() === name).length > 1) {
       throw new AppError(name === 'authorization' ? 'UNAUTHENTICATED' : 'INVALID_INPUT', 'Conflicting request headers.', name === 'authorization' ? 401 : 400);
@@ -55,7 +55,12 @@ export function inspectRequest(req: IncomingMessage, apiOrigin: string) {
   let hostname: string;
   try { hostname = new URL(`http://${host}`).hostname; }
   catch { throw new AppError('FORBIDDEN', 'Host not allowed.', 403); }
-  if (!['localhost', '127.0.0.1', '[::1]'].includes(hostname)) throw new AppError('FORBIDDEN', 'Host not allowed.', 403);
+  const canonical = new URL(apiOrigin);
+  const localNames = ['localhost', '127.0.0.1', '[::1]'];
+  const allowed = localFixture || localNames.includes(canonical.hostname)
+    ? localNames.includes(hostname)
+    : host.toLowerCase() === canonical.host.toLowerCase();
+  if (!allowed) throw new AppError('FORBIDDEN', 'Host not allowed.', 403);
   const target = req.url ?? '/';
   const path = target.split('?')[0]!;
   if (!target.startsWith('/') || target.startsWith('//') || /[\\#\x00-\x20]/.test(target) ||

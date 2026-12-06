@@ -64,9 +64,10 @@ export async function createApplication(config: Config, options: { oauthBindings
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'DENY');
     res.setHeader('Referrer-Policy', 'no-referrer');
+    if (config.APP_MODE === 'auth-test') res.setHeader('X-Robots-Tag', 'noindex, nofollow');
     res.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'");
     try {
-      const url = inspectRequest(req, config.API_ORIGIN);
+      const url = inspectRequest(req, config.API_ORIGIN, config.APP_MODE === 'local');
       const origin = req.headers.origin;
       if (origin && origin !== config.WEB_ORIGIN) throw new AppError('FORBIDDEN', 'Origin not allowed.', 403);
       if (origin) {
@@ -136,7 +137,7 @@ export async function createApplication(config: Config, options: { oauthBindings
       const principal = await identity.authenticate(token);
       await reconcileOwnerLimits(deps.db, principal);
       await enforceDashboardRate(deps.redis, principal, req.method ?? '', path);
-      if (config.APP_MODE === 'auth-test' && req.method !== 'GET' && /\/(?:connections|auth-configs|mcp-keys|tool-policy|billing)(?:\/|$)/.test(path)) throw new AppError('UNAVAILABLE', 'External credentials, MCP keys and payments are disabled during authentication testing. Configure the KMS-backed live-test environment first.', 503);
+      if (config.APP_MODE === 'auth-test' && req.method !== 'GET' && /\/(?:connections|auth-configs|mcp-keys|tool-policy|billing)(?:\/|$)/.test(path)) throw new AppError('UNAVAILABLE', 'External credentials, MCP keys and payments are disabled during authentication testing. Configure the reviewed live-test environment first.', 503);
       const body = req.method === 'GET' || req.method === 'HEAD' ? {} : await readBody(req);
       let result: unknown;
       if (req.method === 'GET' && path === '/v1/me') result = await workspaces.me(principal);

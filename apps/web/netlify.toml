@@ -1,0 +1,13 @@
+# Monorepo package directory: apps/web; base directory: repository root.
+[build]
+  command = "node scripts/build-web.mjs"
+  publish = "apps/web/.next"
+
+[build.environment]
+  NODE_VERSION = "24"
+  PNPM_FLAGS = "--frozen-lockfile --ignore-scripts"
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Robots-Tag = "noindex, nofollow"

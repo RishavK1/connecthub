@@ -2,6 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 export function webEnvironment(parent = process.env) {
   if (parent.VERCEL && parent.APP_MODE !== 'live-test') throw new Error('Vercel requires explicitly configured private live-test mode; no local/demo or production fallback.');
+  if (parent.NETLIFY && (parent.APP_MODE !== 'auth-test' || parent.AUTH_HOSTING !== 'netlify')) throw new Error('Netlify requires the explicit hosted authentication development profile.');
   const home = resolve('.local/web-home');
   mkdirSync(home, { recursive: true, mode: 0o700 });
   const env = {

@@ -7,6 +7,7 @@ export const plans = Object.freeze({
 export type Plan = keyof typeof plans;
 const optional = z.string().default('');
 const origin = z.string().url().refine(value => {
+  if (!URL.canParse(value)) return false;
   const url = new URL(value);
   return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password && url.pathname === '/' && !url.search && !url.hash;
 }, 'Must be an origin without credentials, path, query or fragment');
@@ -20,6 +21,7 @@ export function serverVaultKeys(raw: string, activeId: string): Record<string, s
 }
 const envSchema = z.object({
   APP_MODE: z.enum(['local', 'auth-test', 'live-test', 'production']),
+  AUTH_HOSTING: z.enum(['loopback', 'netlify']).default('loopback'),
   APP_NAME: z.string().trim().min(1).max(64).default('ConnectHub'),
   WEB_ORIGIN: origin,
   API_ORIGIN: origin,
@@ -60,12 +62,15 @@ const envSchema = z.object({
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
 }).superRefine((env, ctx) => {
   const fail = (key: keyof typeof env, message: string) => ctx.addIssue({ code: 'custom', path: [key], message });
+  // Field validators already report invalid URLs; do not throw while refining them.
+  if (['WEB_ORIGIN', 'API_ORIGIN', 'REDIS_URL', 'DATABASE_URL', 'CLERK_MCP_RESOURCE_URL'].some(key => !URL.canParse(env[key as keyof typeof env] as string))) return;
   if (env.NEXT_PUBLIC_API_ORIGIN !== env.API_ORIGIN) fail('NEXT_PUBLIC_API_ORIGIN', 'Must match API_ORIGIN');
   if (env.CLERK_MCP_RESOURCE_URL !== `${env.API_ORIGIN}/mcp`) fail('CLERK_MCP_RESOURCE_URL', 'Must match canonical MCP resource');
   const loopback = (value: string) => ['localhost', '127.0.0.1', '[::1]'].includes(new URL(value).hostname);
   if (env.APP_MODE === 'local' || env.APP_MODE === 'auth-test') {
     if (env.VAULT_BACKEND !== 'kms' || env.SERVER_VAULT_KEYRING || env.SERVER_VAULT_ACTIVE_KEY_ID) fail('VAULT_BACKEND', 'Server vault unavailable in fixture/auth-only profiles');
   }
+  if (env.AUTH_HOSTING !== 'loopback' && env.APP_MODE !== 'auth-test') fail('AUTH_HOSTING', 'Hosted authentication is development-auth only');
   if (env.AUTH_DATABASE_PROVIDER === 'supabase' && env.APP_MODE !== 'auth-test') fail('AUTH_DATABASE_PROVIDER', 'Supabase public-endpoint exception is development-auth only');
   if (env.APP_MODE === 'local') {
     if (env.API_BIND_HOST !== '127.0.0.1') fail('API_BIND_HOST', 'Local mode must bind loopback');
@@ -80,11 +85,22 @@ const envSchema = z.object({
     }
   } else if (env.APP_MODE === 'auth-test') {
     // Real Clerk only. No provider credentials, local identities, vault or billing.
-    if (env.API_BIND_HOST !== '127.0.0.1') fail('API_BIND_HOST', 'Authentication test must bind loopback');
-    for (const key of ['WEB_ORIGIN', 'API_ORIGIN', 'REDIS_URL'] as const) {
-      if (!loopback(env[key])) fail(key, 'Authentication test requires loopback');
+    if (env.API_BIND_HOST !== '127.0.0.1') fail('API_BIND_HOST', 'Authentication test must not open a public listener');
+    if (env.AUTH_HOSTING === 'loopback') {
+      for (const key of ['WEB_ORIGIN', 'API_ORIGIN', 'REDIS_URL'] as const) {
+        if (!loopback(env[key])) fail(key, 'Local authentication test requires loopback');
+      }
+      const cache = new URL(env.REDIS_URL);
+      if (cache.protocol !== 'redis:' || cache.port !== '16379' || cache.pathname !== '/1' || cache.search || cache.hash) fail('REDIS_URL', 'Requires isolated Compose authentication cache');
+    } else {
+      if (env.AUTH_DATABASE_PROVIDER !== 'supabase') fail('AUTH_DATABASE_PROVIDER', 'Hosted authentication requires the reviewed managed development database');
+      for (const key of ['WEB_ORIGIN', 'API_ORIGIN'] as const) {
+        const url = new URL(env[key]);
+        if (url.protocol !== 'https:' || url.port || !/^[a-z0-9]+(?:-[a-z0-9]+)*\.netlify\.app$/.test(url.hostname)) fail(key, 'Requires exact Netlify development HTTPS origin');
+      }
+      const cache = new URL(env.REDIS_URL);
+      if (cache.protocol !== 'rediss:' || !/^[a-z0-9-]+\.upstash\.io$/.test(cache.hostname) || cache.port !== '6379' || cache.username !== 'default' || !cache.password || cache.pathname !== '/0' || cache.search || cache.hash) fail('REDIS_URL', 'Requires dedicated authenticated Upstash development cache with verified TLS and no connection overrides');
     }
-    if (new URL(env.REDIS_URL).pathname !== '/1') fail('REDIS_URL', 'Requires separate authentication test cache database');
     const database = new URL(env.DATABASE_URL);
     if (env.AUTH_DATABASE_PROVIDER === 'local') {
       if (!loopback(env.DATABASE_URL) || database.pathname !== '/connecthub_clerk_dev' || database.protocol !== 'postgresql:' || database.port !== '15432' || database.search || database.hash) fail('DATABASE_URL', 'Requires isolated Compose database without connection overrides');
@@ -97,8 +113,6 @@ const envSchema = z.object({
       if (env.DATABASE_SCHEMA !== 'connecthub') fail('DATABASE_SCHEMA', 'Requires private application schema');
       if (database.protocol !== 'postgresql:' || database.port !== '5432' || database.pathname !== '/postgres' || !(direct || pooled) || database.username !== (direct ? 'connecthub_app' : `connecthub_app.${ref}`) || !database.password || database.hash || database.searchParams.get('sslmode') !== 'verify-full' || [...database.searchParams.keys()].some(key => !['sslmode', 'sslrootcert'].includes(key)) || [...database.searchParams.keys()].some(key => database.searchParams.getAll(key).length !== 1)) fail('DATABASE_URL', 'Requires restricted role, dedicated Supabase project, verified TLS and session/direct port');
     }
-    const cache = new URL(env.REDIS_URL);
-    if (cache.protocol !== 'redis:' || cache.port !== '16379' || cache.search || cache.hash) fail('REDIS_URL', 'Requires isolated Compose cache without connection overrides');
     if (!env.CLERK_SECRET_KEY.startsWith('sk_test_')) fail('CLERK_SECRET_KEY', 'Requires development key');
     if (!env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY.startsWith('pk_test_')) fail('NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY', 'Requires development key');
     if (!/^https:\/\/[a-z0-9-]+\.clerk\.accounts\.dev$/.test(env.CLERK_ISSUER)) fail('CLERK_ISSUER', 'Requires exact development issuer');

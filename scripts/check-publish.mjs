@@ -11,9 +11,9 @@ for(const file of readdirSync('.').filter(name=>name==='.env'||(name.startsWith(
   const env=parseEnv(readFileSync(file,'utf8'));
   for(const [name,value] of Object.entries(env)) {
     let publicLocalExample=false;
-    if(/DATABASE.*URL/.test(name)) {try{publicLocalExample=['localhost','127.0.0.1','[::1]'].includes(new URL(value).hostname)&&decodeURIComponent(new URL(value).password)==='connect';}catch{}}
-    if(/SECRET|MASTER_KEY|KEYRING|DATABASE_URL|DATABASE_MIGRATION_URL/.test(name)&&value.length>=16&&!publicLocalExample) secrets.push([name,value]);
-    if(/DATABASE.*URL/.test(name)) {try{const password=decodeURIComponent(new URL(value).password);if(password.length>=16)secrets.push([`${name} password`,password]);}catch{}}
+    if(/(?:DATABASE|REDIS).*URL/.test(name)) {try{publicLocalExample=['localhost','127.0.0.1','[::1]'].includes(new URL(value).hostname)&&['','connect'].includes(decodeURIComponent(new URL(value).password));}catch{}}
+    if(/SECRET|MASTER_KEY|KEYRING|DATABASE_URL|DATABASE_MIGRATION_URL|REDIS_URL/.test(name)&&value.length>=16&&!publicLocalExample) secrets.push([name,value]);
+    if(/(?:DATABASE|REDIS).*URL/.test(name)) {try{const password=decodeURIComponent(new URL(value).password);if(password.length>=16)secrets.push([`${name} password`,password]);}catch{}}
     if(name==='SERVER_VAULT_KEYRING'&&value) {for(const key of Object.values(JSON.parse(value)))if(typeof key==='string')secrets.push([name,key]);}
   }
 }
