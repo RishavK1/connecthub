@@ -1,5 +1,6 @@
 # Dedicated API project. Repository base remains the root.
 [build]
+  base = "/"
   command = "node scripts/check-netlify.ts api"
   publish = "infra/netlify/public"
   functions = "infra/netlify/functions"
