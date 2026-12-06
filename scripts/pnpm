@@ -1,0 +1,15 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+# Root package scripts invoke pnpm recursively. Keep those calls on this same
+# reviewed launcher even when no global pnpm executable is installed.
+PATH="$(pwd)/scripts:$PATH"
+export PATH
+if [ ! -f .local/review/pnpm/package/bin/pnpm.cjs ]; then
+  python3 scripts/bootstrap-pnpm.py
+fi
+if [ "${1-}" = "doctor" ]; then
+  shift
+  exec node .local/review/pnpm/package/bin/pnpm.cjs run doctor "$@"
+fi
+exec node .local/review/pnpm/package/bin/pnpm.cjs "$@"

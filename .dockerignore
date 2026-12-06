@@ -1,0 +1,13 @@
+.git
+.env
+.env.*
+!.env.example
+.local
+node_modules
+**/node_modules
+**/.next
+**/*.tsbuildinfo
+dist
+test-results
+playwright-report
+.DS_Store

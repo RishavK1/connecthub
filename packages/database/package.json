@@ -1,0 +1,12 @@
+{
+  "name": "@connecthub/database",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "dependencies": {
+    "@connecthub/config": "workspace:*",
+    "@connecthub/integrations": "workspace:*",
+    "pg": "8.23.1"
+  }
+}

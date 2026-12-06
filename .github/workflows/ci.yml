@@ -1,0 +1,33 @@
+name: Local gates
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    # These pinned actions must receive the owner's source review before first
+    # execution. No deployment, cloud provisioning or payment job is defined.
+    if: vars.CI_ACTIONS_REVIEW_APPROVED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: ./scripts/pnpm setup:local
+      - run: ./scripts/pnpm check
+      - run: ./scripts/pnpm audit --audit-level high
+      - run: ./scripts/pnpm scan:build
+      - name: Browser and MCP end-to-end
+        env:
+          CHROME_EXECUTABLE: /usr/bin/google-chrome
+        run: |
+          ./scripts/pnpm dev > .local/dev.log 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          node scripts/wait-local.mjs
+          ./scripts/pnpm test:e2e

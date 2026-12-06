@@ -1,0 +1,8 @@
+{
+  "name": "@connecthub/integrations",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": "./src/github.ts",
+  "dependencies": { "@connecthub/integration-core": "workspace:*", "zod": "4.6.7" }
+}

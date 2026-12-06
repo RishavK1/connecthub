@@ -1,0 +1,23 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { App } from 'aws-cdk-lib';
+import { Template } from 'aws-cdk-lib/assertions';
+import { developmentKmsStack } from '../../infra/aws/kms-development.ts';
+test('development encryption stack contains only a retained rotating symmetric key and its dedicated alias',()=>{
+ const app=new App({context:{'@aws-cdk/core:checkSecretUsage':true}});
+ const template=Template.fromStack(developmentKmsStack(app,'KmsReview'));
+ template.resourceCountIs('AWS::KMS::Key',1);
+ template.resourceCountIs('AWS::KMS::Alias',1);
+ template.hasResourceProperties('AWS::KMS::Key',{KeySpec:'SYMMETRIC_DEFAULT',KeyUsage:'ENCRYPT_DECRYPT',EnableKeyRotation:true,RotationPeriodInDays:365,PendingWindowInDays:30});
+ template.hasResourceProperties('AWS::KMS::Alias',{AliasName:'alias/connecthub/development/provider-credentials'});
+ const json=template.toJSON();
+ assert.equal(json.Parameters?.BootstrapVersion,undefined,'Key-only deployment must not require or create a CDK bootstrap stack');
+ const resources=Object.values(json.Resources) as {Type:string;DeletionPolicy?:string;UpdateReplacePolicy?:string;Properties?:{KeyPolicy?:unknown}}[];
+ assert.ok(resources.every(resource=>['AWS::KMS::Key','AWS::KMS::Alias'].includes(resource.Type)));
+ const key=resources.find(resource=>resource.Type==='AWS::KMS::Key')!;
+ assert.equal(key.DeletionPolicy,'Retain');
+ assert.equal(key.UpdateReplacePolicy,'Retain');
+ const policy=JSON.stringify(key.Properties?.KeyPolicy);
+ assert.equal(policy.includes('ecs-tasks.amazonaws.com'),false,'No unreviewed workload identity grant');
+ assert.equal(policy.includes('AdministratorAccess'),false);
+});

@@ -1,0 +1,47 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { parseConfig } from '../../packages/config/src/index.ts';
+import { createApplication } from '../../apps/api/src/app.ts';
+import { provision } from '../../packages/database/src/provision.ts';
+import { connectionService } from '../../apps/api/src/modules/connections/service.ts';
+import { keyService } from '../../apps/api/src/modules/mcp/keys.ts';
+import { policyService } from '../../apps/api/src/modules/mcp/policy.ts';
+const config = parseConfig(process.env);
+if (config.APP_MODE !== 'local' || new URL(config.DATABASE_URL).port !== '15432') throw new Error('Local Compose database required');
+test('database discovery applies policy/key filtering before ranking/limit and never reveals another tenant or meters search', async () => {
+  const app = await createApplication(config);
+  try {
+    const owner = await provision(app.db, `test:search:${randomUUID()}`, 'Discovery test');
+    const other = await provision(app.db, `test:search-other:${randomUUID()}`, 'Discovery other');
+    const project = (await app.db.query('SELECT id FROM projects WHERE workspace_id=$1', [owner.workspaceId])).rows[0].id;
+    const otherProject = (await app.db.query('SELECT id FROM projects WHERE workspace_id=$1', [other.workspaceId])).rows[0].id;
+    const connections = connectionService(config, app.db, app.fixture, app.notionFixture);
+    await connections.connectFixture(owner, project, 'GitHub');
+    await connections.connectFixture(other, otherProject, 'Notion', 'notion');
+    const keys = keyService(app.db);
+    const key = await keys.create(owner, project, { label: 'Discovery', allowWrite: false, expiresInDays: 1 });
+    const principal = await keys.authenticate(key.key);
+    const policies = policyService(app.db);
+    assert.equal((await policies.search(principal, { query: 'github_get_issue', limit: 1 }))[0]?.slug, 'github_get_issue');
+    assert.ok((await policies.search(principal, { query: 'issues', limit: 25 })).length > 0);
+    assert.deepEqual(await policies.search(principal, { query: 'notion', limit: 25 }), []);
+    assert.ok((await policies.search(principal, { query: 'github_create_issue', limit: 25 })).every(tool => tool.risk === 'read'));
+    assert.deepEqual(await policies.search(principal, { query: "'; DROP TABLE tools; --", limit: 25 }), []);
+    await assert.rejects(() => policies.search(principal, { query: ' ', limit: 25 }), { code: 'INVALID_INPUT' });
+    await assert.rejects(() => policies.search(principal, { query: 'issues', limit: 26 }), { code: 'INVALID_INPUT' });
+    const limitedKey = await keys.create(owner, project, { label: 'One allowed tool', allowWrite: false, allowedToolIds: ['github_list_issues'], expiresInDays: 1 });
+    const restricted = await keys.authenticate(limitedKey.key);
+    assert.deepEqual((await policies.search(restricted, { query: 'issues', limit: 1 })).map(tool => tool.slug), ['github_list_issues']);
+    assert.deepEqual(await policies.search({ ...restricted, allowedToolIds: [] }, { query: 'github', limit: 25 }), []);
+    const first = (await policies.search(principal, { query: 'github', limit: 25 })).map(tool => tool.slug);
+    const again = (await policies.search(principal, { query: 'github', limit: 25 })).map(tool => tool.slug);
+    assert.deepEqual(first, again);
+    await policies.update(owner, project, { toolkit: 'github', mode: 'discovery', enabledTools: ['github_get_issue'], writeTools: [] });
+    assert.deepEqual((await policies.search(principal, { query: 'github_get_issue', limit: 25 })).map(tool => tool.slug), ['github_get_issue']);
+    assert.ok((await policies.search(principal, { query: 'github_list_issues', limit: 25 })).every(tool => tool.slug === 'github_get_issue'));
+    assert.equal((await app.db.query('SELECT count(*)::int n FROM tool_calls WHERE workspace_id=$1', [owner.workspaceId])).rows[0].n, 0);
+    assert.equal((await app.db.query('SELECT count(*)::int n FROM usage_months WHERE workspace_id=$1', [owner.workspaceId])).rows[0].n, 0);
+    await assert.rejects(() => policies.search({ ...principal, projectId: otherProject }, { query: 'notion', limit: 25 }), { code: 'NOT_FOUND' });
+  } finally { await app.close(); }
+});
