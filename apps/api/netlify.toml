@@ -1,8 +1,8 @@
-# Dedicated API project. Repository base remains the root.
+# Dedicated API project. Build base: apps/api; workspace commands run at root.
 [build]
-  command = "node scripts/check-netlify.ts api"
-  publish = "infra/netlify/public"
-  functions = "infra/netlify/functions"
+  command = "cd ../.. && node scripts/check-netlify.ts api"
+  publish = "../../infra/netlify/public"
+  functions = "../../infra/netlify/functions"
 
 [build.environment]
   NODE_VERSION = "24"
@@ -10,7 +10,7 @@
 
 [functions]
   node_bundler = "esbuild"
-  included_files = ["infra/aws/supabase-root-2021.crt"]
+  included_files = ["../../infra/aws/supabase-root-2021.crt"]
   # Nest loads these optional features lazily; this API uses Express and Zod only.
   ignored_node_modules = ["@nestjs/microservices", "@nestjs/websockets", "class-transformer", "class-validator"]
 

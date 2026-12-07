@@ -117,7 +117,9 @@ const envSchema = z.object({
     if (!env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY.startsWith('pk_test_')) fail('NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY', 'Requires development key');
     if (!/^https:\/\/[a-z0-9-]+\.clerk\.accounts\.dev$/.test(env.CLERK_ISSUER)) fail('CLERK_ISSUER', 'Requires exact development issuer');
     if (env.BILLING_ENABLED) fail('BILLING_ENABLED', 'Billing forbidden during authentication testing');
-    for (const key of ['LOCAL_SESSION_SECRET', 'LOCAL_VAULT_MASTER_KEY', 'AWS_REGION', 'AWS_KMS_KEY_ID', 'RAZORPAY_KEY_ID', 'RAZORPAY_KEY_SECRET', 'RAZORPAY_WEBHOOK_SECRET', 'RAZORPAY_PRO_PLAN_ID', 'NEXT_PUBLIC_RAZORPAY_KEY_ID', 'GITHUB_APP_CLIENT_ID', 'GITHUB_APP_CLIENT_SECRET', 'NOTION_CLIENT_ID', 'NOTION_CLIENT_SECRET', 'LINEAR_CLIENT_ID', 'LINEAR_CLIENT_SECRET', 'SLACK_CLIENT_ID', 'SLACK_CLIENT_SECRET', 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'HUBSPOT_CLIENT_ID', 'HUBSPOT_CLIENT_SECRET', 'SENTRY_DSN'] as const) {
+    // Lambda supplies AWS_REGION as platform metadata; it must not enable KMS.
+    if (env.AWS_REGION && env.AUTH_HOSTING !== 'netlify') fail('AWS_REGION', 'Unavailable in loopback authentication testing');
+    for (const key of ['LOCAL_SESSION_SECRET', 'LOCAL_VAULT_MASTER_KEY', 'AWS_KMS_KEY_ID', 'RAZORPAY_KEY_ID', 'RAZORPAY_KEY_SECRET', 'RAZORPAY_WEBHOOK_SECRET', 'RAZORPAY_PRO_PLAN_ID', 'NEXT_PUBLIC_RAZORPAY_KEY_ID', 'GITHUB_APP_CLIENT_ID', 'GITHUB_APP_CLIENT_SECRET', 'NOTION_CLIENT_ID', 'NOTION_CLIENT_SECRET', 'LINEAR_CLIENT_ID', 'LINEAR_CLIENT_SECRET', 'SLACK_CLIENT_ID', 'SLACK_CLIENT_SECRET', 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'HUBSPOT_CLIENT_ID', 'HUBSPOT_CLIENT_SECRET', 'SENTRY_DSN'] as const) {
       if (env[key]) fail(key, 'Unavailable in authentication test profile');
     }
   } else {

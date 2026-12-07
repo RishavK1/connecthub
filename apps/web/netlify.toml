@@ -1,7 +1,7 @@
-# Monorepo package directory: apps/web; base directory: repository root.
+# Build base: apps/web; workspace commands run at repository root.
 [build]
-  command = "node scripts/build-web.mjs"
-  publish = "apps/web/.next"
+  command = "cd ../.. && node scripts/build-web.mjs"
+  publish = ".next"
 
 [build.environment]
   NODE_VERSION = "24"

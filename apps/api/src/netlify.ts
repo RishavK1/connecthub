@@ -1,5 +1,5 @@
 import serverless from 'serverless-http';
-import { parseConfig } from '../../../packages/config/src/index.ts';
+import { parseConfig, ConfigurationError } from '../../../packages/config/src/index.ts';
 import { createApplication } from './app.ts';
 
 // Lambda-compatible entry point: never starts a TCP listener or fixture runtime.
@@ -13,7 +13,9 @@ export function netlifyHandler(environment: () => NodeJS.ProcessEnv = () => proc
       if (config.APP_MODE !== 'auth-test' || config.AUTH_HOSTING !== 'netlify') throw new Error('Hosted authentication profile required');
       application = await start(config);
       return await serverless(application.app.getHttpServer())(event, context);
-    } catch {
+    } catch (error) {
+      if (error instanceof ConfigurationError) console.error('Hosted API configuration invalid:', error.variables.join(', '));
+      else console.error('Hosted API initialization/request failed; values suppressed.');
       return { statusCode: 503, headers: { 'content-type': 'application/json', 'cache-control': 'no-store',
         'x-content-type-options': 'nosniff', 'x-robots-tag': 'noindex, nofollow' },
         body: JSON.stringify({ error: { code: 'UNAVAILABLE', message: 'Service unavailable. Contact the operator.' } }) };

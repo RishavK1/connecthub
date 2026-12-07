@@ -28,6 +28,7 @@ test('hosted API accepts only its canonical Host and ignores forwarded host clai
 
 test('hosted authentication permits only the approved managed development services', () => {
   assert.equal(parseConfig(env).AUTH_HOSTING, 'netlify');
+  assert.equal(parseConfig({ ...env, AWS_REGION: 'us-east-2' }).AWS_REGION, 'us-east-2');
   for (const change of [{ APP_MODE: 'local' }, { APP_MODE: 'live-test' }, { APP_MODE: 'production' },
     { AUTH_HOSTING: 'loopback' }, { AUTH_DATABASE_PROVIDER: 'local' }, { BILLING_ENABLED: 'true' },
     { GITHUB_APP_CLIENT_SECRET: 'synthetic' }, { SERVER_VAULT_KEYRING: '{}' },
