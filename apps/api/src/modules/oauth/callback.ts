@@ -30,8 +30,10 @@ export function oauthCallbackService(db: Database, vault: ReturnType<typeof cred
     let saved = false;
     try {
       const identity = await adapter.identify(tokens, bound.installationId);
+      const installationId = adapter.provider === 'github' && bound.installationId === 0 ? identity.installationId : bound.installationId;
+      if (adapter.provider === 'github' && (!Number.isSafeInteger(installationId) || !installationId || installationId < 1 || installationId > 2147483647)) throw new AppError('PERMISSION_REQUIRED', 'A verified GitHub App installation is required.', 403);
       const id = randomUUID();
-      const credential = providerCredentialSchema.parse({ ...tokens, installationId: bound.installationId, ...(identity.senderEmail ? { senderEmail: identity.senderEmail } : {}) });
+      const credential = providerCredentialSchema.parse({ ...tokens, installationId, ...(identity.senderEmail ? { senderEmail: identity.senderEmail } : {}) });
       const envelope = await vault.encrypt(credential, { credentialId: id, workspaceId: bound.principal.workspaceId, projectId: bound.projectId, provider: adapter.provider, schemaVersion: 1 });
       const connection = await transaction(db, async client => {
         await ownedProject(client, bound.principal, bound.projectId, true);

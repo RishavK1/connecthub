@@ -57,7 +57,7 @@ test('OAuth HTTP callback to official MCP SDK dispatch: fixed redirect, encrypte
       assert.ok(!response.headers.get('location')!.includes(code));
       return path;
     };
-    const path = await complete(await service.start(owner, project, 'github', 1));
+    const path = await complete(await service.start(owner, project, 'github', 0));
     assert.equal((await fetch(base + path)).status, 400);
     const account = (await app.db.query('SELECT id,credential_id FROM connected_accounts WHERE workspace_id=$1', [owner.workspaceId])).rows[0];
     await assert.rejects(() => service.reconnect(other, project, account.id), { code: 'NOT_FOUND' });

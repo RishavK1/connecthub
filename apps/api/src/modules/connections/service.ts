@@ -36,7 +36,7 @@ export function connectionService(config: Config, db: Database, fixture?: Fixtur
     if (!selected) throw new AppError('UNAVAILABLE', 'Local provider fixture unavailable.', 503);
     return selected;
   }
-  async function fixtureIdentity(toolkit: string, selected: FixtureContext) {
+  async function fixtureIdentity(toolkit: string, selected: FixtureContext): Promise<{ reference: string; label: string | null; permissions: string[]; senderEmail?: string; installationId?: number }> {
     const http = boundedHttp({ base: selected.origin, allowedHosts: [], token: selected.token, headers: toolkit === 'notion' ? { 'Notion-Version': notionManifest.apiVersion } : {}, fixture: { mode: 'local', exactOrigin: selected.origin } });
     if (toolkit === 'github') return identifyGithub({ http, requestId: randomUUID(), installationId: 1, permissions: [] });
     if (toolkit === 'notion') return { ...(await identifyNotion(http)), permissions: ['content:read', 'content:insert'] };

@@ -4,6 +4,22 @@ import { randomUUID } from 'node:crypto';
 import { startGithubFixture } from '../../packages/test-fixtures/src/github.ts';
 import { boundedHttp, isPublicAddress } from '../../packages/integration-core/src/http.ts';
 import { githubTools, identifyGithub } from '../../packages/integrations/src/github.ts';
+import type { ProviderHttp } from '../../packages/integration-core/src/index.ts';
+
+test('GitHub discovers personal installations without IDs and refuses ambiguous, suspended or truncated selections', async () => {
+  const installation = (id: number, account = 42, suspended_at: string | null = null) => ({ id, account: { id: account }, suspended_at, permissions: { metadata: 'read', issues: 'read' } });
+  const identify = (installations: unknown[], total_count = installations.length, installationId = 0) => {
+    const http: ProviderHttp = { async request(input) { return { headers: {}, data: input.path === '/user' ? { id: 42, login: 'synthetic-owner' } : { total_count, installations } }; } };
+    return identifyGithub({ http, requestId: randomUUID(), permissions: [], installationId });
+  };
+  assert.equal((await identify([installation(7)])).installationId, 7);
+  assert.equal((await identify([installation(7), installation(8, 99)])).installationId, 7);
+  assert.equal((await identify([installation(8, 99)])).installationId, 8);
+  for (const entries of [[], [installation(7, 42, '2026-01-01')], [installation(8, 99), installation(9, 100)]]) await assert.rejects(() => identify(entries), { code: 'PERMISSION_REQUIRED' });
+  await assert.rejects(() => identify([installation(8, 99)], 101), { code: 'PERMISSION_REQUIRED' });
+  await assert.rejects(() => identify([installation(7)], 1, 99), { code: 'PERMISSION_REQUIRED' });
+  assert.equal((await identify([installation(8, 99), installation(9, 100)], 2, 9)).installationId, 9);
+});
 
 test('transport rejects private, mapped, multicast, reserved and metadata addresses', () => {
   for (const ip of ['127.0.0.1', '10.1.2.3', '169.254.169.254', '172.16.1.1', '192.168.1.1', '100.64.1.1', '224.0.0.1', '::1', '::ffff:127.0.0.1', 'fe80::1', 'fc00::1', '2001:db8::1', 'garbage']) assert.equal(isPublicAddress(ip), false, ip);

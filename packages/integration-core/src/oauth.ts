@@ -4,7 +4,7 @@ export type ProviderTokens = {
   refreshExpiresAt: number | null; grantedScopes?: string[] | undefined;
   providerReference?: string | undefined;
 };
-export type ProviderIdentity = { reference: string; label: string; permissions: string[]; senderEmail?: string };
+export type ProviderIdentity = { reference: string; label: string; permissions: string[]; senderEmail?: string; installationId?: number };
 export interface OAuthAdapter {
   readonly provider: string;
   readonly source: 'fixture' | 'live';

@@ -43,12 +43,19 @@ export const githubTools = [
 ];
 export async function identifyGithub(ctx: AuthorizedProviderContext) {
   const identity = output(z.object({ id: z.number().int().positive(), login: z.string().min(1).max(80) }), (await ctx.http.request({ method: 'GET', path: '/user', safeRead: true })).data);
-  const installations = output(z.object({ installations: z.array(z.object({ id: number, suspended_at: z.string().nullable(), permissions: z.object({ metadata: z.enum(['read', 'write']).optional(), issues: z.enum(['read', 'write']).optional() }) })).max(100) }),
+  const installations = output(z.object({ total_count: z.number().int().nonnegative().optional(), installations: z.array(z.object({ id: number, suspended_at: z.string().nullable(), account: z.object({ id: z.number().int().positive() }).optional(), permissions: z.object({ metadata: z.enum(['read', 'write']).optional(), issues: z.enum(['read', 'write']).optional() }) })).max(100) }),
     (await ctx.http.request({ method: 'GET', path: '/user/installations?per_page=100&page=1', safeRead: true })).data);
-  const installation = installations.installations.find(item => item.id === ctx.installationId && !item.suspended_at);
-  if (!installation) throw new AppError('PERMISSION_REQUIRED', 'Install the GitHub App on the selected account before connecting.', 403);
+  const active = installations.installations.filter(item => !item.suspended_at);
+  // A zero ID means discover from the authorized user's App installations.
+  // Prefer their personal installation; never guess between organizations or
+  // silently choose from an incomplete bounded page.
+  const personal = active.filter(item => item.account?.id === identity.id);
+  const complete = installations.total_count === undefined ? installations.installations.length < 100 : installations.total_count <= installations.installations.length;
+  const candidates = personal.length === 1 ? personal : complete && active.length === 1 ? active : [];
+  const installation = ctx.installationId === 0 ? candidates[0] : active.find(item => item.id === ctx.installationId);
+  if (!installation) throw new AppError('PERMISSION_REQUIRED', active.length ? 'Multiple GitHub organizations require an account-selection flow that is not available yet. Your connection was not saved.' : 'Install the configured GitHub App on your GitHub account, select its repositories, then connect again.', 403);
   const permissions = ['metadata:read'];
   if (installation.permissions.issues) permissions.push('issues:read');
   if (installation.permissions.issues === 'write') permissions.push('issues:write');
-  return { reference: String(identity.id), label: identity.login, permissions };
+  return { reference: String(identity.id), label: identity.login, permissions, installationId: installation.id };
 }

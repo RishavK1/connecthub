@@ -36,7 +36,7 @@ export function githubOAuthAdapter(options: {
     return { accessToken: parsed.data.access_token, refreshToken: parsed.data.refresh_token, expiresAt: Date.now() + parsed.data.expires_in * 1000, refreshExpiresAt: Date.now() + parsed.data.refresh_token_expires_in * 1000 };
   }
   return {
-    provider: 'github', source: 'live', installationRequired: true, revocationScope: 'token',
+    provider: 'github', source: 'live', installationRequired: false, revocationScope: 'token',
     authorizationUrl(input) {
       if (input.callbackUri !== options.callbackUri || !/^[A-Za-z0-9_-]{43}$/.test(input.state) || !/^[A-Za-z0-9_-]{43}$/.test(input.challenge)) throw new AppError('INVALID_INPUT', 'Invalid OAuth initiation.');
       const url = new URL('https://github.com/login/oauth/authorize');
