@@ -1,5 +1,6 @@
 import { fileURLToPath } from 'node:url';
 const config = {
+  ...(process.env.AUTH_HOSTING === 'netlify' ? { output: 'standalone' } : {}),
   agentRules: false,
   experimental: { agentUpgrade: false },
   outputFileTracingRoot: fileURLToPath(new URL('../..', import.meta.url)),

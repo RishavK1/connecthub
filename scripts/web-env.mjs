@@ -10,6 +10,7 @@ export function webEnvironment(parent = process.env) {
     HOME: home,
     TMPDIR: parent.TMPDIR || '',
     APP_MODE: parent.APP_MODE || 'local',
+    AUTH_HOSTING: parent.AUTH_HOSTING || 'loopback',
     APP_NAME: parent.APP_NAME || 'ConnectHub',
     WEB_ORIGIN: parent.WEB_ORIGIN || 'http://localhost:3000',
     NEXT_PUBLIC_API_ORIGIN: parent.NEXT_PUBLIC_API_ORIGIN || 'http://localhost:4000',

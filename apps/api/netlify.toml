@@ -12,7 +12,8 @@
 [functions]
   node_bundler = "esbuild"
   included_files = ["infra/aws/supabase-root-2021.crt"]
-  external_node_modules = ["@nestjs/common", "@nestjs/core", "@nestjs/platform-express", "reflect-metadata"]
+  # Nest loads these optional features lazily; this API uses Express and Zod only.
+  ignored_node_modules = ["@nestjs/microservices", "@nestjs/websockets", "class-transformer", "class-validator"]
 
 [[redirects]]
   from = "/*"

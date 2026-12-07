@@ -1,4 +1,4 @@
-import { KMSClient, EncryptCommand, DecryptCommand, type EncryptCommandOutput, type DecryptCommandOutput } from '@aws-sdk/client-kms';
+import type { KMSClient, EncryptCommand, DecryptCommand, EncryptCommandOutput, DecryptCommandOutput } from '@aws-sdk/client-kms';
 import type { CredentialContext, KeyWrapper } from './vault.ts';
 import { AppError } from '../../../../../packages/contracts/src/index.ts';
 
@@ -20,18 +20,24 @@ export function kmsKeyWrapper(options: { mode: 'live-test' | 'production'; regio
   if ([...allowed].some(arn => !arnPattern.test(arn))) throw new Error('Invalid KMS decryption key allowlist.');
   // No credentials argument: production uses official default task-role chain.
   // Local tests inject boundary; this constructor is never used by local app startup.
-  const client = options.boundary ? undefined : new KMSClient({
-    region: options.region, maxAttempts: 1, ignoreConfiguredEndpointUrls: true,
-    requestHandler: { requestTimeout: 5_000, connectionTimeout: 2_000 },
-  });
+  let client: KMSClient | undefined;
+  const getClient = async () => {
+    if (!client) {
+      const { KMSClient } = await import('@aws-sdk/client-kms');
+      client = new KMSClient({ region: options.region, maxAttempts: 1, ignoreConfiguredEndpointUrls: true,
+        requestHandler: { requestTimeout: 5_000, connectionTimeout: 2_000 } });
+    }
+    return client;
+  };
   const boundary: KmsBoundary = options.boundary ?? {
-    encrypt: (command, signal) => client!.send(command, { abortSignal: signal }),
-    decrypt: (command, signal) => client!.send(command, { abortSignal: signal }),
+    encrypt: async (command, signal) => (await getClient()).send(command, { abortSignal: signal }),
+    decrypt: async (command, signal) => (await getClient()).send(command, { abortSignal: signal }),
   };
   return {
     async wrap(dek, context) {
       if (dek.length !== 32) throw new Error('Invalid data key size.');
       try {
+        const { EncryptCommand } = await import('@aws-sdk/client-kms');
         const result = await boundary.encrypt(new EncryptCommand({ KeyId: options.keyArn, Plaintext: dek, EncryptionAlgorithm: 'SYMMETRIC_DEFAULT', EncryptionContext: encryptionContext(context) }), AbortSignal.timeout(5_000));
         if (!result.CiphertextBlob?.length || result.CiphertextBlob.length > 6144 || result.KeyId !== options.keyArn || result.EncryptionAlgorithm !== 'SYMMETRIC_DEFAULT') throw new Error('Invalid KMS encrypt response');
         return { wrapped: Buffer.from(result.CiphertextBlob), keyId: result.KeyId };
@@ -41,6 +47,7 @@ export function kmsKeyWrapper(options: { mode: 'live-test' | 'production'; regio
       if (!allowed.has(keyId) || !wrapped.length || wrapped.length > 6144) throw new AppError('UNAVAILABLE', 'Credential key unavailable.', 503);
       let plaintext: Uint8Array | undefined;
       try {
+        const { DecryptCommand } = await import('@aws-sdk/client-kms');
         const result = await boundary.decrypt(new DecryptCommand({ KeyId: keyId, CiphertextBlob: wrapped, EncryptionAlgorithm: 'SYMMETRIC_DEFAULT', EncryptionContext: encryptionContext(context) }), AbortSignal.timeout(5_000));
         plaintext = result.Plaintext;
         if (plaintext?.length !== 32 || result.KeyId !== keyId || result.EncryptionAlgorithm !== 'SYMMETRIC_DEFAULT') throw new Error('Invalid KMS decrypt response');

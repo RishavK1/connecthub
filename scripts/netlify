@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+task_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+task_cli="$task_root/.local/netlify-cli/node_modules/netlify-cli/bin/run.js"
+if [ ! -f "$task_cli" ]; then
+  echo 'Netlify CLI missing. Install netlify-cli@27.23.0 into .local/netlify-cli with lifecycle scripts disabled.' >&2
+  exit 1
+fi
+# Preserve the package working directory so Netlify finds its netlify.toml.
+exec node "$task_cli" "$@"
