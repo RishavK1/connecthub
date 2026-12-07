@@ -66,3 +66,24 @@ test('P0 HTTP authentication, validation, cross-tenant denial, logout and health
     assert.equal((await request('/v1/me', b.data.token)).status, 200);
   } finally { await app.close(); }
 });
+
+test('returning-user provisioning stays read-only while a workspace mutation holds its row lock', async () => {
+  const db = createPool(config.DATABASE_URL);
+  const subject = `test:provision-lock:${randomUUID()}`;
+  let locked;
+  try {
+    const owner = await provision(db, subject, 'Returning owner');
+    locked = await db.connect();
+    await locked.query('BEGIN');
+    await locked.query('SELECT id FROM workspaces WHERE id=$1 FOR UPDATE', [owner.workspaceId]);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const again = await Promise.race([provision(db, subject, 'Returning owner'), new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('Returning provision waited on a workspace write lock')), 1500); })]);
+      assert.equal(again.userId, owner.userId); assert.equal(again.workspaceId, owner.workspaceId);
+      await locked.query('INSERT INTO audit_events(workspace_id,actor_id,action,target_type) VALUES($1,$2,$3,$4)', [owner.workspaceId,owner.userId,'test.lock_order','workspace']);
+    } finally { if (timer) clearTimeout(timer); }
+    await locked.query('ROLLBACK');
+    await db.query("UPDATE workspaces SET state='deleting' WHERE id=$1", [owner.workspaceId]);
+    await assert.rejects(() => provision(db, subject, 'Inactive'), { code: 'FORBIDDEN' });
+  } finally { if (locked) { await locked.query('ROLLBACK'); locked.release(); } await db.end(); }
+});

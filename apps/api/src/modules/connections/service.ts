@@ -48,7 +48,42 @@ export function connectionService(config: Config, db: Database, fixture?: Fixtur
     if (toolkit === 'hubspot') return identifyHubspot(http, { clientId: 'fixture-client', clientSecret: 'fixture-secret', accessToken: selected.token });
     throw new AppError('UNAVAILABLE', 'Provider fixture unavailable.', 503);
   }
+  const checkGithub = async (principal: Principal, projectId: string, accountId: string, context: () => Promise<import('../../../../../packages/integration-core/src/index.ts').AuthorizedProviderContext>) => {
+    await ownedProject(db, principal, projectId);
+    const row = (await db.query<{ credential_id: string; version: number; provider_account_ref: string; scopes: string[] }>(
+      `SELECT a.credential_id,c.version,a.provider_account_ref,a.scopes FROM connected_accounts a
+       JOIN credentials c ON c.id=a.credential_id AND c.workspace_id=a.workspace_id AND c.project_id=a.project_id
+       WHERE a.id=$1 AND a.workspace_id=$2 AND a.project_id=$3 AND a.owner_user_id=$4 AND a.toolkit_slug='github' AND a.source=$5 AND a.status='active'`,
+      [accountId, principal.workspaceId, projectId, principal.userId, source],
+    )).rows[0];
+    if (!row) throw new AppError('NOT_FOUND', 'Active GitHub connection unavailable. Reconnect if authorization expired.', 404);
+    try {
+      const identity = await identifyGithub(await context());
+      if (identity.reference !== row.provider_account_ref || row.scopes.some(scope => !identity.permissions.includes(scope))) throw new AppError('RECONNECT_REQUIRED', 'GitHub identity or permissions changed. Reconnect to review access.', 403);
+      // Recheck account state after provider I/O; never report a disconnected
+      // account as healthy or update last successful TOOL use for an auth check.
+      await transaction(db, async client => {
+        await ownedProject(client, principal, projectId, true);
+        const active = await client.query("SELECT id FROM connected_accounts WHERE id=$1 AND workspace_id=$2 AND project_id=$3 AND owner_user_id=$4 AND status='active' AND credential_id=$5 FOR UPDATE", [accountId, principal.workspaceId, projectId, principal.userId, row.credential_id]);
+        if (!active.rowCount) throw new AppError('CONFLICT', 'Connection changed during the check. Reload before retrying.', 409);
+        await audit(client, principal, 'connection.check_success', 'connection', accountId);
+      });
+      return { status: 'active', checkedAt: new Date().toISOString(), notice: 'GitHub identity, installation and saved permissions verified. No repository content was retrieved.' };
+    } catch (error) {
+      if (error instanceof AppError && ['RECONNECT_REQUIRED', 'PERMISSION_REQUIRED'].includes(error.code)) {
+        // Fenced by original credential/version: a concurrent reconnect or
+        // successful refresh must never be invalidated by an older request.
+        await db.query(`UPDATE connected_accounts a SET status='needs_reauth' FROM credentials c
+          WHERE a.id=$1 AND a.workspace_id=$2 AND a.project_id=$3 AND a.owner_user_id=$4 AND a.status='active'
+          AND a.credential_id=$5 AND c.id=a.credential_id AND c.version=$6`, [accountId, principal.workspaceId, projectId, principal.userId, row.credential_id, row.version]);
+      }
+      throw error;
+    }
+  };
   return {
+    async checkGithub(principal: Principal, projectId: string, accountId: string) {
+      return checkGithub(principal, projectId, accountId, () => this.providerContext(principal, projectId, accountId, randomUUID(), 'github'));
+    },
     async connectFixture(principal: Principal, projectId: string, label: string, toolkit: 'github' | 'notion' | 'linear' | 'slack' | 'calendar' | 'sheets' | 'gmail' | 'hubspot' = 'github') {
       await ownedProject(db, principal, projectId);
       const selected = selectedFixture(toolkit);

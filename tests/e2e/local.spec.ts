@@ -31,6 +31,10 @@ test('local sign-in, HTTP fixture, write consent, scoped MCP read, metering and 
   await expect(page.getByRole('status').filter({ hasText: 'Tool permissions saved.' })).toBeVisible();
   await page.goto('/app/connect');
   await page.getByLabel('Key label').fill(label);
+  await expect(page.getByRole('status').filter({ hasText: 'Loading workspace data' })).toHaveCount(0);
+  await expect(page.locator('input[name=allowedTool][value=github_list_repositories]')).toBeVisible();
+  for (const checkbox of await page.locator('input[name=allowedTool]').all()) await checkbox.uncheck();
+  await page.locator('input[name=allowedTool][value=github_list_repositories]').check();
   await page.getByRole('button', { name: 'Create key', exact: true }).click();
   const tokenField = page.getByRole('textbox', { name: 'New MCP key' });
   await expect(tokenField).toBeVisible();
@@ -43,9 +47,7 @@ test('local sign-in, HTTP fixture, write consent, scoped MCP read, metering and 
     client = new Client({ name: 'browser-flow-sdk', version: '0.1.0' });
     await client.connect(new StreamableHTTPClientTransport(new URL('http://localhost:4000/mcp'), { requestInit: { headers: { Authorization: `Bearer ${token}` } } }));
     const tools = (await client.listTools()).tools;
-    expect(tools.filter(tool => tool.name.startsWith('github_')).map(tool => tool.name).sort()).toEqual([
-      'github_get_issue', 'github_get_repository', 'github_list_issues', 'github_list_repositories',
-    ]);
+    expect(tools.filter(tool => tool.name.startsWith('github_')).map(tool => tool.name).sort()).toEqual(['github_list_repositories']);
     expect(tools.every(tool => tool.annotations?.readOnlyHint === true)).toBe(true);
     const result = await client.callTool({ name: 'github_list_repositories', arguments: { limit: 20 } });
     expect(result.isError).not.toBe(true);
@@ -78,6 +80,8 @@ test('local sign-in, HTTP fixture, write consent, scoped MCP read, metering and 
   } finally { await client?.close(); }
   await page.goto('/app/connections');
   const connection = page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: label, exact: true }) });
+  await connection.getByRole('button', { name: 'Check connection', exact: true }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'GitHub identity, installation and saved permissions verified' })).toBeVisible();
   page.once('dialog', dialog => dialog.accept());
   await connection.getByRole('button', { name: 'Reconnect fixture', exact: true }).click();
   await expect(page.getByRole('status').filter({ hasText: 'Local fixture reconnected.' })).toBeVisible();

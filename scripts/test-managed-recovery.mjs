@@ -5,6 +5,7 @@ import { resolve } from 'node:path';
 import { parseEnv } from 'node:util';
 import { parseConfig } from '../packages/config/src/index.ts';
 import { createPool } from '../packages/database/src/index.ts';
+import { migrationFiles } from '../packages/database/src/migrations.ts';
 import { assertRuntimeDatabaseRole } from '../packages/database/src/roles.ts';
 
 const config=parseConfig(process.env);
@@ -71,7 +72,7 @@ try {
   await restored.end(); restored=createPool(restoreUrl.toString());
   const actual=await inventory(restored);
   if(JSON.stringify(actual)!==JSON.stringify(expected)) throw new Error('Restored inventory differs from consistent snapshot');
-  if(actual.migrations.length!==3||actual.constraints.length<20) throw new Error('Incomplete restored schema');
+  if(actual.migrations.length!==migrationFiles().length||actual.constraints.length<20) throw new Error('Incomplete restored schema');
   mkdirSync('test-results',{recursive:true});
   writeFileSync('test-results/recovery-managed.json',JSON.stringify({checkedAt:new Date().toISOString(),profile:'supabase-development',passed:true,
     tables:actual.counts.length,foreignKeys:actual.constraints.length,migrations:actual.migrations.length,dumpBytes:dump.length,

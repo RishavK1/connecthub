@@ -54,7 +54,7 @@ export async function identifyGithub(ctx: AuthorizedProviderContext) {
   if (ctx.installationId === 0 && complete && active.length > 1) throw new InstallationChoiceRequired(active.map(item => ({ id: item.id, label: item.account?.login ?? 'GitHub account' })));
   const candidates = complete && active.length === 1 ? active : [];
   const installation = ctx.installationId === 0 ? candidates[0] : active.find(item => item.id === ctx.installationId);
-  if (!installation) throw new AppError('PERMISSION_REQUIRED', active.length ? 'Multiple GitHub organizations require an account-selection flow that is not available yet. Your connection was not saved.' : 'Install the configured GitHub App on your GitHub account, select its repositories, then connect again.', 403);
+  if (!installation) throw new AppError('PERMISSION_REQUIRED', active.length ? 'The selected GitHub App installation is unavailable or suspended. Review its repository access and reconnect.' : 'Install the configured GitHub App on your GitHub account, select its repositories, then connect again.', 403);
   const permissions = ['metadata:read'];
   if (installation.permissions.issues) permissions.push('issues:read');
   if (installation.permissions.issues === 'write') permissions.push('issues:write');

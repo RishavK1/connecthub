@@ -5,6 +5,7 @@ export function managementOpenApi(origin: string) {
   const paths: Record<string, Record<string, Operation>> = {};
   const schemas = {
     demo: demoSignInSchema, project: projectCreateSchema, workspace: workspaceUpdateSchema, deleteWorkspace: confirmationSchema, key: keyCreateSchema,
+    checkConnection: z.strictObject({}),
     disconnect: z.strictObject({ confirmation: z.literal('DISCONNECT') }), revoke: z.strictObject({ confirmation: z.literal('REVOKE KEY') }),
     rotateKey: keyRotateRequestSchema,
     authConfig: authConfigCreateSchema,
@@ -58,6 +59,7 @@ export function managementOpenApi(origin: string) {
   ];
   add('/v1/toolkits/{slug}', 'GET', 'Integration metadata, schemas and unavailability reason');
   paths['/v1/toolkits/{slug}']!.get!.parameters = [{ name: 'slug', in: 'path', required: true, schema: { type: 'string', pattern: '^[a-z]+$' } }];
+  add('/v1/projects/{projectId}/mcp-key-tools', 'GET', 'Read tools currently enabled for this owned project; choices for scoped MCP keys');
   add('/v1/projects/{projectId}/connections', 'GET', 'Own project accounts, never raw credentials');
   add('/v1/projects/{projectId}/local/github-fixture', 'POST', 'Connect a named HTTP fixture only, never real OAuth', 'fixture');
   add('/v1/projects/{projectId}/local/notion-fixture', 'POST', 'Connect a named Notion HTTP fixture only, never a real token', 'fixture');
@@ -67,6 +69,7 @@ export function managementOpenApi(origin: string) {
   add('/v1/projects/{projectId}/local/sheets-fixture', 'POST', 'Connect a named Sheets HTTP fixture only, never real OAuth', 'fixture');
   add('/v1/projects/{projectId}/local/gmail-fixture', 'POST', 'Connect a named Gmail HTTP fixture only, never real mail', 'fixture');
   add('/v1/projects/{projectId}/local/hubspot-fixture', 'POST', 'Connect a named HubSpot HTTP fixture only, never real CRM', 'fixture');
+  add('/v1/projects/{projectId}/connections/{connectionId}/check', 'POST', 'Verify saved GitHub identity/installation/permissions without returning provider payload; six checks per minute per owner', 'checkConnection');
   add('/v1/projects/{projectId}/connections/{connectionId}', 'DELETE', 'Disable owned account access, delete credential and report truthful upstream revocation outcome', 'disconnect');
    add('/v1/projects/{projectId}/connections/{connectionId}/reconnect', 'POST', 'Reconnect local fixture or start account-bound OAuth for configured private live-test providers', 'reconnectFixture');
    add('/v1/projects/{projectId}/connections/{toolkit}/oauth/start', 'POST', 'Start state-bound OAuth only for configured profile-matched adapters; absent providers remain unavailable', 'oauthStart');

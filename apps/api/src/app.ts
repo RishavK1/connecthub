@@ -55,7 +55,7 @@ export async function createApplication(config: Config, options: { oauthBindings
   const policies = policyService(deps.db, runtime.source, config.DEVELOPMENT_ACCESS === 'github-read-only');
   const invocations = invocationService(deps.db, deps.redis, connections, runtime.source, config.DEVELOPMENT_ACCESS === 'github-read-only');
   const gateway = mcpGateway(deps.db, keys, policies, invocations, config.DEVELOPMENT_OWNER_SUBJECTS.split(',').filter(Boolean));
-  const usage = usageService(deps.db);
+  const usage = usageService(deps.db, runtime.source);
   const app = await NestFactory.create(ApplicationModule, { logger: false, bodyParser: false, abortOnError: false });
   app.use(async (req: IncomingMessage, res: ServerResponse) => {
     const requestId = randomUUID();
@@ -114,8 +114,8 @@ export async function createApplication(config: Config, options: { oauthBindings
       if (req.method === 'GET' && path === '/health/ready') {
         await deps.db.query('SELECT 1');
         await deps.redis.ping();
-        const migration = await deps.db.query("SELECT name FROM schema_migrations WHERE name=ANY($1::text[])", [['202612050001_foundation', '202612050002_tool_search', '202612050003_billing']]);
-        if (migration.rowCount !== 3) throw new AppError('UNAVAILABLE', 'Service not ready.', 503);
+        const migration = await deps.db.query("SELECT name FROM schema_migrations WHERE name=ANY($1::text[])", [['202612050001_foundation', '202612050002_tool_search', '202612050003_billing', '202612070004_github_identity']]);
+        if (migration.rowCount !== 4) throw new AppError('UNAVAILABLE', 'Service not ready.', 503);
         send(res, 200, { data: { status: 'ready' } }); return;
       }
       if (config.APP_MODE === 'auth-test' && (path === '/mcp' || path.startsWith('/v1/oauth/') || path === '/v1/webhooks/razorpay')) throw new AppError('UNAVAILABLE', 'Only dashboard authentication is enabled in this test profile. Configure live-test for external connections, MCP and payments.', 503);
@@ -182,6 +182,9 @@ export async function createApplication(config: Config, options: { oauthBindings
       } else if (/^\/v1\/projects\/[^/]+\/connections\/github\/installation$/.test(path) && req.method === 'POST') {
         const input = parseInput(z.strictObject({ installationId: z.number().int().positive().max(2147483647) }), body);
         result = await oauth.selectInstallation(principal, parseInput(idSchema, path.split('/')[3]), input.installationId);
+      } else if (/^\/v1\/projects\/[^/]+\/connections\/[^/]+\/check$/.test(path) && req.method === 'POST') {
+        parseInput(z.strictObject({}), body);
+        result = await connections.checkGithub(principal, parseInput(idSchema, path.split('/')[3]), parseInput(idSchema, path.split('/')[5]));
       } else if (/^\/v1\/projects\/[^/]+\/connections\/[^/]+\/reconnect$/.test(path) && req.method === 'POST') {
         const input = parseInput(z.strictObject({ confirmation: z.enum(['RECONNECT FIXTURE', 'RECONNECT OAUTH']) }), body);
         const projectId = parseInput(idSchema, path.split('/')[3]);
@@ -208,6 +211,10 @@ export async function createApplication(config: Config, options: { oauthBindings
       } else if (/^\/v1\/projects\/[^/]+\/auth-configs\/[^/]+\/disable$/.test(path) && req.method === 'POST') {
         parseInput(authConfigDisableSchema, body);
         result = await authConfigs.disable(principal, parseInput(idSchema, path.split('/')[3]), parseInput(idSchema, path.split('/')[5]));
+      } else if (/^\/v1\/projects\/[^/]+\/mcp-key-tools$/.test(path) && req.method === 'GET') {
+        const projectId = parseInput(idSchema, path.split('/')[3]);
+        const tools = await policies.visible({ ...principal, projectId, allowWrite: false });
+        result = { items: tools.map(tool => ({ slug: tool.slug, title: tool.title, toolkit: tool.toolkit, risk: tool.risk })) };
       } else if (/^\/v1\/projects\/[^/]+\/mcp-keys$/.test(path)) {
         const projectId = parseInput(idSchema, path.split('/')[3]);
         if (req.method === 'GET') result = await keys.list(principal, projectId);

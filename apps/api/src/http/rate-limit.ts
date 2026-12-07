@@ -8,8 +8,9 @@ return n`;
 export async function enforceDashboardRate(redis: Redis, principal: Principal, method: string, path: string) {
   const sensitive = method === 'POST' && /\/mcp-keys$/.test(path);
   const read = method === 'GET' || method === 'HEAD';
-  const bucket = sensitive ? 'key-create' : read ? 'read' : 'mutate';
-  const cap = sensitive ? 20 : read ? 240 : 60;
+  const check = method === 'POST' && /\/connections\/[^/]+\/check$/.test(path);
+  const bucket = check ? 'connection-check' : sensitive ? 'key-create' : read ? 'read' : 'mutate';
+  const cap = check ? 6 : sensitive ? 20 : read ? 240 : 60;
   // Identity derives only from authenticated server state, never forwarded
   // headers, query parameters, or caller-selected project identifiers.
   const key = `dashboard:${principal.workspaceId}:${principal.userId}:${bucket}`;
