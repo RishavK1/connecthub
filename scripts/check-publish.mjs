@@ -19,7 +19,7 @@ for(const file of readdirSync('.').filter(name=>name==='.env'||(name.startsWith(
 }
 const failures=[];
 for(const path of paths) {
-  if(/\.(md|mdx|log|tsbuildinfo|dump|zip|tgz|key|p12|pfx)$/i.test(path)||/(^|\/)(?:node_modules|\.local|\.next|dist|docs|test-results|playwright-report|\.vercel|\.netlify)(\/|$)/.test(path)||path.includes('.DS_Store')||(/(^|\/)\.env(?:\.|$)/.test(path)&&path!=='.env.example')) failures.push(`${path}: excluded artifact`);
+  if(/\.(md|mdx|log|tsbuildinfo|dump|zip|tgz|key|p12|pfx)$/i.test(path)||/(^|\/)(?:node_modules|\.local|\.next|dist|test-results|playwright-report|\.vercel|\.netlify)(\/|$)/.test(path)||path.startsWith('docs/')||path.includes('.DS_Store')||(/(^|\/)\.env(?:\.|$)/.test(path)&&path!=='.env.example')) failures.push(`${path}: excluded artifact`);
   const bytes=execFileSync('git',['show',`:${path}`],{maxBuffer:16*1024*1024});
   for(const [name,value] of secrets)if(bytes.includes(value))failures.push(`${path}: contains configured ${name}`);
   const text=bytes.toString('utf8');

@@ -15,7 +15,7 @@ test-results/
 # Owner publishing policy: repository contains code/config/tests only.
 *.[mM][dD]
 *.[mM][dD][xX]
-docs/
+/docs/
 attachments/
 .DS_Store
 **/.DS_Store
