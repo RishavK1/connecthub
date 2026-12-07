@@ -1,9 +1,9 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { parseEnv } from 'node:util';
 const profile = process.argv[2] || '.env';
-if (!['.env', '.env.clerk', '.env.supabase', '.env.vault'].includes(profile)) throw new Error('Choose a supported ignored root environment profile.');
+if (!['.env', '.env.clerk', '.env.supabase', '.env.vault', '.env.netlify-github-api'].includes(profile)) throw new Error('Choose a supported ignored root environment profile.');
 const env = parseEnv(readFileSync(profile, 'utf8'));
-const values = Object.entries(env).filter(([key, value]) => /(?:SECRET|MASTER_KEY|DATABASE_URL)/.test(key) && value.length >= 16);
+const values = Object.entries(env).filter(([key, value]) => /(?:SECRET|MASTER_KEY|DATABASE_URL|REDIS_URL)/.test(key) && value.length >= 16);
 if (env.SERVER_VAULT_KEYRING) {
   const ring = JSON.parse(env.SERVER_VAULT_KEYRING);
   for (const [id, key] of Object.entries(ring)) {

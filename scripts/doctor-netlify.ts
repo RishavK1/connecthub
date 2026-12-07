@@ -7,11 +7,13 @@ import { ConfigurationError, type Config } from '../packages/config/src/index.ts
 import { assertRuntimeDatabaseRole } from '../packages/database/src/roles.ts';
 
 try {
-  for (const path of ['.env.netlify-api', '.env.netlify-web']) {
+  if (process.argv[2] && process.argv[2] !== 'github') throw new Error('Unknown hosted profile');
+  const prefix = process.argv[2] === 'github' ? '.env.netlify-github' : '.env.netlify';
+  for (const path of [`${prefix}-api`, `${prefix}-web`]) {
     if ((statSync(path).mode & 0o077) !== 0) throw new Error('Environment must be owner-only');
   }
-  const api = parseEnv(readFileSync('.env.netlify-api', 'utf8'));
-  checkNetlify(parseEnv(readFileSync('.env.netlify-web', 'utf8')), 'web');
+  const api = parseEnv(readFileSync(`${prefix}-api`, 'utf8'));
+  checkNetlify(parseEnv(readFileSync(`${prefix}-web`, 'utf8')), 'web');
   const config = checkNetlify(api, 'api') as Config;
   const deps = resources(config);
   const { db, redis } = deps;

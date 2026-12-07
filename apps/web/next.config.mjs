@@ -12,7 +12,7 @@ const config = {
       { key: 'X-Frame-Options', value: 'DENY' },
       { key: 'Referrer-Policy', value: 'no-referrer' },
       { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=()' },
-      ...(process.env.APP_MODE === 'auth-test' ? [{ key: 'X-Robots-Tag', value: 'noindex, nofollow' }] : []),
+      ...((process.env.APP_MODE === 'auth-test' || process.env.AUTH_HOSTING === 'netlify') ? [{ key: 'X-Robots-Tag', value: 'noindex, nofollow' }] : []),
     ] }];
   },
 };

@@ -12,7 +12,7 @@ export const policySchema = z.strictObject({
   acknowledgedAccounts: z.array(z.strictObject({ toolkit: z.string().min(1).max(80), accountId: z.uuid() })).max(8).optional(),
   confirmWriteRisk: z.boolean().default(false),
 });
-export function policyService(db: Database, source: 'fixture' | 'live' = 'fixture') {
+export function policyService(db: Database, source: 'fixture' | 'live' = 'fixture', githubReadOnly = false) {
   async function permitted(principal: ProjectPrincipal, query: string | null = null, limit = 48) {
     await ownedProject(db, principal, principal.projectId);
     const result = await db.query<{ slug: string }>(
@@ -30,7 +30,7 @@ export function policyService(db: Database, source: 'fixture' | 'live' = 'fixtur
       [principal.workspaceId, principal.projectId, principal.userId, principal.allowWrite,
         principal.allowedToolIds ? JSON.stringify(principal.allowedToolIds) : null, query, limit, source],
     );
-    return result.rows.map(row => implementedTools.find(tool => tool.slug === row.slug)).filter(tool => tool !== undefined);
+    return result.rows.map(row => implementedTools.find(tool => tool.slug === row.slug)).filter(tool => tool !== undefined).filter(tool => !githubReadOnly || (tool.toolkit === 'github' && tool.risk === 'read'));
   }
   return {
     async get(principal: Principal, projectId: string) {
@@ -44,6 +44,7 @@ export function policyService(db: Database, source: 'fixture' | 'live' = 'fixtur
     },
     async update(principal: Principal, projectId: string, raw: unknown) {
       const input = parseInput(policySchema, raw);
+      if (githubReadOnly && (input.writeTools.length || [...input.enabledTools].some(slug => !implementedTools.some(tool => tool.slug === slug && tool.toolkit === 'github' && tool.risk === 'read')))) throw new AppError('FORBIDDEN', 'Only GitHub read tools are permitted in this development deployment.', 403);
       if ([...input.enabledTools, ...input.writeTools].some(slug => !implementedTools.some(tool => tool.slug === slug)) ||
           input.writeTools.some(slug => !input.enabledTools.includes(slug) || implementedTools.find(tool => tool.slug === slug)?.risk !== 'write')) throw new AppError('INVALID_INPUT', 'Invalid tool policy.');
       if (input.toolkit && [...input.enabledTools, ...input.writeTools].some(slug => implementedTools.find(tool => tool.slug === slug)?.toolkit !== input.toolkit)) throw new AppError('INVALID_INPUT', 'Tool does not belong to the selected integration.');

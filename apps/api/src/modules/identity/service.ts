@@ -34,6 +34,7 @@ export function identityService(config: Config, db: Database, redis: Redis) {
         return { userId: owner.user_id, workspaceId: owner.workspace_id, subject: session.sub, authenticatedAt: session.iat * 1000 };
       }
       const verified = await verifyDashboard!(token);
+      if (config.DEVELOPMENT_ACCESS === 'github-read-only' && !config.DEVELOPMENT_OWNER_SUBJECTS.split(',').includes(verified.subject)) throw new AppError('FORBIDDEN', 'This development deployment is restricted to its owner.', 403);
       const principal = await provision(db, verified.subject, 'Account');
       return { ...principal, authenticatedAt: verified.authenticatedAt };
     },

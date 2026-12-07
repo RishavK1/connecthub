@@ -5,9 +5,14 @@ import { plans } from '../../../../../packages/config/src/index.ts';
 import { implementedTools } from '../../../../../packages/integrations/src/registry.ts';
 import { reconcileOwnerLimits } from '../billing/entitlements.ts';
 export const keyHash = (token: string) => createHash('sha256').update(token).digest('hex');
-export function keyService(db: Database) {
+export function keyService(db: Database, githubReadOnly = false) {
+  const readTools = implementedTools.filter(tool => tool.toolkit === 'github' && tool.risk === 'read').map(tool => tool.slug);
   return {
     async create(principal: Principal, projectId: string, input: { label: string; allowWrite: boolean; allowedToolIds?: string[] | undefined; expiresInDays: number }) {
+      if (githubReadOnly) {
+        if (input.allowWrite || input.allowedToolIds?.some(slug => !readTools.includes(slug))) throw new AppError('FORBIDDEN', 'Only scoped GitHub read keys are enabled.', 403);
+        input = { ...input, allowedToolIds: input.allowedToolIds ?? readTools };
+      }
       if (input.allowedToolIds?.some(slug => !implementedTools.some(tool => tool.slug === slug))) throw new AppError('INVALID_INPUT', 'Unknown tool restriction.');
       const secret = randomBytes(32).toString('base64url');
       const token = `ch_mcp_${secret}`;
@@ -35,6 +40,7 @@ export function keyService(db: Database) {
           [principal.workspaceId, projectId, keyId],
         )).rows[0];
         if (!old) throw new AppError('NOT_FOUND', 'Key unavailable.', 404);
+        if (githubReadOnly && (old.allow_write || !old.allowed_tool_ids || old.allowed_tool_ids.some(slug => !readTools.includes(slug)))) throw new AppError('FORBIDDEN', 'Create a new scoped read-only GitHub key instead.', 403);
         if (old.revoked_at || old.disabled_at) throw new AppError('CONFLICT', 'Only an active key can be rotated. Create a new key instead.', 409);
         const pro = await client.query("SELECT id FROM subscriptions WHERE workspace_id=$1 AND paid_through>now() AND verified_at IS NOT NULL AND state IN ('active','canceled','halted') LIMIT 1", [principal.workspaceId]);
         const count = await client.query('SELECT count(*)::int AS count FROM mcp_api_keys WHERE workspace_id=$1 AND id<>$2 AND revoked_at IS NULL AND disabled_at IS NULL AND expires_at>now()', [principal.workspaceId, keyId]);

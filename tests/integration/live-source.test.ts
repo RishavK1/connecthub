@@ -19,6 +19,7 @@ import { githubOAuthAdapter } from '../../packages/integrations/src/github-oauth
 import { boundedHttp } from '../../packages/integration-core/src/http.ts';
 import { startGithubFixture } from '../../packages/test-fixtures/src/github.ts';
 import { registryService } from '../../apps/api/src/modules/registry/service.ts';
+import { implementedTools } from '../../packages/integrations/src/registry.ts';
 
 const config = parseConfig(process.env);
 if (config.APP_MODE !== 'local' || new URL(config.DATABASE_URL).port !== '15432') throw new Error('Local Compose database required');
@@ -79,6 +80,25 @@ test('live-source OAuth to MCP dispatch is isolated from fixtures and never fall
     await connections.setDefault(owner, project, account.id, 'github');
     assert.equal((await registry.list(owner, { connected: 'true' })).items[0]?.slug, 'github');
     assert.equal((await policies.visible(principal)).length, 4);
+    const githubTools = implementedTools.filter(tool => tool.toolkit === 'github');
+    await policies.update(owner, project, { mode: 'direct', toolkit: 'github', enabledTools: githubTools.map(tool => tool.slug),
+      writeTools: githubTools.filter(tool => tool.risk === 'write').map(tool => tool.slug), confirmWriteRisk: true, acknowledgedAccountId: account.id });
+    const restrictedPolicies = policyService(app.db, 'live', true);
+    assert.equal((await restrictedPolicies.visible({ ...principal, allowWrite: true })).length, 4);
+    await assert.rejects(() => restrictedPolicies.update(owner, project, { mode: 'direct', enabledTools: ['github_create_issue'], writeTools: ['github_create_issue'] }), { code: 'FORBIDDEN' });
+    const beforeRestrictedCalls = provider.calls.length;
+    const restrictedInvocations = invocationService(app.db, app.redis, connections, 'live', true);
+    await assert.rejects(() => restrictedInvocations.invoke(principal, 'github_create_issue', { owner: 'fixture', repo: 'example', title: 'Must not execute' }), { code: 'FORBIDDEN' });
+    await assert.rejects(() => restrictedInvocations.invoke(principal, 'notion_search', {}), { code: 'FORBIDDEN' });
+    assert.equal(provider.calls.length, beforeRestrictedCalls);
+    const restrictedKeys = keyService(app.db, true);
+    await assert.rejects(() => restrictedKeys.create(owner, project, { label: 'Must reject', allowWrite: true, expiresInDays: 1 }), { code: 'FORBIDDEN' });
+    const readKey = await restrictedKeys.create(owner, project, { label: 'Scoped development', allowWrite: false, expiresInDays: 1 });
+    const readPrincipal = await restrictedKeys.authenticate(readKey.key);
+    assert.equal(readPrincipal.allowedToolIds?.length, 4);
+    assert.ok(readPrincipal.allowedToolIds?.every(slug => githubTools.some(tool => tool.slug === slug && tool.risk === 'read')));
+    await restrictedKeys.revoke(owner, project, readKey.id);
+    await policies.update(owner, project, { mode: 'direct', enabledTools: githubTools.filter(tool => tool.risk === 'read').map(tool => tool.slug), writeTools: [] });
     assert.equal((await policyService(app.db, 'fixture').visible(principal)).length, 0);
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
     const address = server.address();

@@ -9,9 +9,10 @@ import type { invocationService } from '../usage/admission.ts';
 import { ownedProject, type Database } from '../../../../../packages/database/src/index.ts';
 import { bearer } from '../identity/service.ts';
 
-export function mcpGateway(db: Database, keys: ReturnType<typeof keyService>, policies: ReturnType<typeof policyService>, invocations: ReturnType<typeof invocationService>) {
+export function mcpGateway(db: Database, keys: ReturnType<typeof keyService>, policies: ReturnType<typeof policyService>, invocations: ReturnType<typeof invocationService>, developmentOwners: readonly string[] = []) {
   return async (req: IncomingMessage, res: ServerResponse, body: unknown) => {
     const principal = await keys.authenticate(bearer(req.headers.authorization));
+    if (developmentOwners.length && !developmentOwners.includes(principal.subject)) throw new AppError('FORBIDDEN', 'This development deployment is restricted to its owner.', 403);
     const project = await ownedProject(db, principal, principal.projectId);
     // Keep tools/list available even when policy exposes no tools.
     const server = new McpServer({ name: 'ConnectHub', version: '0.1.0' }, { capabilities: { tools: {} } });

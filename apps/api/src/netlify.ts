@@ -10,7 +10,7 @@ export function netlifyHandler(environment: () => NodeJS.ProcessEnv = () => proc
     let application: Awaited<ReturnType<typeof createApplication>> | undefined;
     try {
       const config = parseConfig(environment());
-      if (config.APP_MODE !== 'auth-test' || config.AUTH_HOSTING !== 'netlify') throw new Error('Hosted authentication profile required');
+      if (config.AUTH_HOSTING !== 'netlify' || !(config.APP_MODE === 'auth-test' || (config.APP_MODE === 'live-test' && config.DEVELOPMENT_ACCESS === 'github-read-only'))) throw new Error('Reviewed hosted development profile required');
       application = await start(config);
       return await serverless(application.app.getHttpServer())(event, context);
     } catch (error) {

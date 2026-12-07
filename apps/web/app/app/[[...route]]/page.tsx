@@ -14,5 +14,5 @@ export default async function Page({ params }: { params: Promise<{ route?: strin
   const name = process.env.APP_NAME || 'ConnectHub';
   if (process.env.APP_MODE === 'local') return <Dashboard name={name} />;
   await auth.protect();
-  return <ClerkDashboard name={name} authOnly={process.env.APP_MODE === 'auth-test'} />;
+  return <ClerkDashboard name={name} authOnly={process.env.APP_MODE === 'auth-test'} readOnlyDevelopment={process.env.DEVELOPMENT_ACCESS === 'github-read-only'} />;
 }

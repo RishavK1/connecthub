@@ -12,7 +12,6 @@ if (process.env.APP_MODE === 'auth-test' && !process.env.NETLIFY) {
   parseConfig(process.env);
 }
 if (process.env.APP_MODE === 'live-test' || process.env.NETLIFY) {
-  if (process.env.NETLIFY && (process.env.APP_MODE !== 'auth-test' || process.env.AUTH_HOSTING !== 'netlify')) throw new Error('Hosted web requires explicit auth-only development configuration.');
   for (const key of ['WEB_ORIGIN', 'NEXT_PUBLIC_API_ORIGIN']) {
     const url = new URL(process.env[key] || '');
     if (url.protocol !== 'https:' || ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) || url.username || url.password || url.pathname !== '/' || url.search || url.hash) throw new Error('Private web build requires exact HTTPS origins.');

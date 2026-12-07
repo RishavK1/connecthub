@@ -17,7 +17,7 @@ type Audit = { action: string; target_type: string; timestamp: string };
 const navigation = [['/app', 'Overview'], ['/app/apps', 'Apps'], ['/app/connections', 'Connections'], ['/app/connect', 'Connect agent'], ['/app/usage', 'Usage'], ['/app/billing', 'Billing'], ['/app/settings', 'Settings']];
 function form(event: FormEvent<HTMLFormElement>) { event.preventDefault(); return new FormData(event.currentTarget); }
 export type DashboardAuth = { sessionId: string; getToken: () => Promise<string | null>; signOut: () => Promise<void> };
-export function Dashboard({ name, auth, authOnly = false }: { name: string; auth?: DashboardAuth; authOnly?: boolean }) {
+export function Dashboard({ name, auth, authOnly = false, readOnlyDevelopment = false }: { name: string; auth?: DashboardAuth; authOnly?: boolean; readOnlyDevelopment?: boolean }) {
   const pathname = usePathname();
   const router = useRouter();
   const [token, setToken] = useState<string | null>(null);
@@ -129,6 +129,7 @@ export function Dashboard({ name, auth, authOnly = false }: { name: string; auth
         {error && <div className="error" role="alert"><p>{error}</p><button disabled={busy} onClick={() => setRevision(value => value + 1)}>Retry loading</button></div>}
         {loading && <p role="status" className="loading">Loading workspace data…</p>}
         {!me ? (!loading && <p><Link href="/sign-in">Sign in to continue</Link></p>) : <>
+          {readOnlyDevelopment && <p className="notice">GitHub development access: read-only tools and scoped MCP keys. Provider writes, other connections and payments are disabled.</p>}
           {pathname === '/app' && <section><h1>Your connected tools</h1><p>{accounts.filter(account => account.status === 'active').length} active {auth ? 'connected' : 'fixture'} accounts in the Default project.</p>
             <ol className="checklist"><li><Link href="/app/apps">Choose an app</Link><p>{auth ? 'Configured providers support account authorization. Review requested permissions before consenting.' : 'Available apps use local HTTP fixtures, not live accounts. Unimplemented adapters remain unavailable.'}</p></li><li><Link href="/app/connections">Review connections</Link><p>Check the selected account and granted permissions.</p></li><li><Link href="/app/connect">Connect an MCP agent</Link><p>Create a scoped read-only key. Enable writes separately after reviewing risk.</p></li></ol>
             <Link className="button primary" href="/app/apps">Browse apps</Link></section>}
@@ -141,7 +142,7 @@ export function Dashboard({ name, auth, authOnly = false }: { name: string; auth
           </section>}
           {pathname.startsWith('/app/apps/') && detail && <section><Link href="/app/apps">All apps</Link><h1>{detail.name}</h1><p>{detail.description}</p>
             {!['github', 'notion', 'linear', 'slack', 'calendar', 'sheets', 'gmail', 'hubspot'].includes(detail.slug) ? <p className="notice">{detail.unavailableReason || 'This provider adapter is not enabled in the current build.'} No OAuth or token collection is offered.</p> : <>
-              {auth ? <><h2>Connect your account</h2><p>You will authorize {detail.name} on its own website. Provider permissions are listed below; write tools remain disabled until you opt in.</p>
+              {auth ? <><h2>Connect your account</h2><p>You will authorize {detail.name} on its own website. {readOnlyDevelopment ? 'Only read access is enabled in this development deployment.' : 'Provider permissions are listed below; write tools remain disabled until you opt in.'}</p>
                 <form onSubmit={event => { const values = form(event); void perform(async () => {
                   const result = await request<{ authorizationUrl: string }>(`/v1/projects/${project}/connections/${detail.slug}/oauth/start`, 'POST', { installationId: detail.slug === 'github' ? Number(values.get('installationId')) : 0 });
                   window.location.assign(result.authorizationUrl);
@@ -159,9 +160,9 @@ export function Dashboard({ name, auth, authOnly = false }: { name: string; auth
                 void perform(async () => { await request(`/v1/projects/${project}/tool-policy`, 'PUT', { toolkit: detail.slug, mode: values.get('mode'), enabledTools: [...new Set([...enabled, ...writes])], writeTools: writes, confirmWriteRisk: values.get('confirm') === 'on', ...(defaultAccount ? { acknowledgedAccounts: [{ toolkit: detail.slug, accountId: defaultAccount }] } : {}) }); }, 'Tool permissions saved.');
               }}><label>Tool discovery mode<select name="mode" defaultValue={policy.mode}><option value="direct">Direct tools</option><option value="discovery">Discovery meta-tools</option></select></label>
                 <div className="tool-list">{detail.tools.map(tool => <details key={tool.slug}><summary>{tool.title} ({tool.risk})</summary><p>{tool.description}</p><p>Required permissions: {tool.required_permissions.join(', ')}</p>
-                  <label className="check"><input type="checkbox" name={tool.risk === 'write' ? 'writeTools' : 'enabledTools'} value={tool.slug} disabled={!defaultAccount || busy} defaultChecked={policy.policies.some(item => item.slug === tool.slug && item.enabled && (tool.risk === 'read' || item.write_enabled))} />Enable {tool.slug}</label>
+                  <label className="check"><input type="checkbox" name={tool.risk === 'write' ? 'writeTools' : 'enabledTools'} value={tool.slug} disabled={!defaultAccount || busy || (readOnlyDevelopment && tool.risk === 'write')} defaultChecked={policy.policies.some(item => item.slug === tool.slug && item.enabled && (tool.risk === 'read' || item.write_enabled))} />Enable {tool.slug}</label>
                   <details><summary>Input schema</summary><pre>{JSON.stringify(tool.schema, null, 2)}</pre></details></details>)}</div>
-                <label className="check"><input name="confirm" type="checkbox" disabled={!defaultAccount} />I reviewed the write risks, provider permissions and selected account.</label>
+                <label className="check"><input name="confirm" type="checkbox" disabled={!defaultAccount || readOnlyDevelopment} />I reviewed the write risks, provider permissions and selected account.</label>
                 <button className="primary" disabled={busy || !defaultAccount}>Save tool permissions</button>{!defaultAccount && <p>Connect and select an account before enabling tools.</p>}</form>}
             </>}
           </section>}
@@ -175,7 +176,7 @@ export function Dashboard({ name, auth, authOnly = false }: { name: string; auth
               const values = form(event);
               setBusy(true); setError(''); setSecret('');
               void request<{ key: string }>(`/v1/projects/${project}/mcp-keys`, 'POST', { label: values.get('label'), expiresInDays: Number(values.get('days')), allowWrite: values.get('write') === 'on' }).then(value => { setSecret(value.key); setNotice('Key created. Save it now; it cannot be retrieved again.'); }).catch(error => setError(error instanceof Error ? error.message : 'Key creation failed.')).finally(() => setBusy(false));
-            }}><label>Key label<input name="label" required maxLength={80} defaultValue="Local MCP client" /></label><label>Expires in days<input name="days" type="number" min={1} max={365} defaultValue={90} required /></label><label className="check"><input name="write" type="checkbox" />Allow writes that are separately enabled in project tool permissions</label><button className="primary" disabled={busy || authOnly}>Create key</button></form>
+            }}><label>Key label<input name="label" required maxLength={80} defaultValue="Local MCP client" /></label><label>Expires in days<input name="days" type="number" min={1} max={365} defaultValue={90} required /></label><label className="check"><input name="write" type="checkbox" disabled={readOnlyDevelopment} />Allow writes that are separately enabled in project tool permissions</label><button className="primary" disabled={busy || authOnly}>Create key</button></form>
             {secret && <section className="notice"><h2>Save your key once</h2><label>New MCP key<textarea readOnly value={secret} rows={3} spellCheck={false} autoComplete="off" /></label><div className="actions"><button onClick={() => { void navigator.clipboard.writeText(secret).then(() => setNotice('Key copied. Store it securely.'), () => setError('Clipboard unavailable. Select and copy the key manually.')); }}>Copy key</button><button onClick={() => { setSecret(''); setRevision(value => value + 1); }}>I saved the key</button></div></section>}
             <h2>Client setup</h2>{authOnly && <p>MCP access is disabled during authentication testing. Configure the reviewed live-test environment to enable keys and provider connections.</p>}<p>The official TypeScript SDK 1.32.2 is tested locally. <Link href="/docs">Use the SDK example</Link>. Claude Code, Cursor and other client/version tests have not been performed; no compatibility claim is made.</p><p className="notice">MCP OAuth is disabled until issuer, resource audience, scope and revocation behavior are verified with Clerk. Dashboard session tokens are not accepted as MCP keys.</p>
           </section>}

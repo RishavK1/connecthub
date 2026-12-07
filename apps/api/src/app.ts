@@ -51,10 +51,10 @@ export async function createApplication(config: Config, options: { oauthBindings
   const authConfigs = authConfigService(deps.db, vault);
   const connections = connectionService(config, deps.db, providers?.fixture, providers?.notionFixture, providers?.linearFixture,
     providers?.slackFixture, providers?.calendarFixture, providers?.sheetsFixture, providers?.gmailFixture, providers?.hubspotFixture, oauth, vault);
-  const keys = keyService(deps.db);
-  const policies = policyService(deps.db, runtime.source);
-  const invocations = invocationService(deps.db, deps.redis, connections, runtime.source);
-  const gateway = mcpGateway(deps.db, keys, policies, invocations);
+  const keys = keyService(deps.db, config.DEVELOPMENT_ACCESS === 'github-read-only');
+  const policies = policyService(deps.db, runtime.source, config.DEVELOPMENT_ACCESS === 'github-read-only');
+  const invocations = invocationService(deps.db, deps.redis, connections, runtime.source, config.DEVELOPMENT_ACCESS === 'github-read-only');
+  const gateway = mcpGateway(deps.db, keys, policies, invocations, config.DEVELOPMENT_OWNER_SUBJECTS.split(',').filter(Boolean));
   const usage = usageService(deps.db);
   const app = await NestFactory.create(ApplicationModule, { logger: false, bodyParser: false, abortOnError: false });
   app.use(async (req: IncomingMessage, res: ServerResponse) => {
@@ -64,7 +64,7 @@ export async function createApplication(config: Config, options: { oauthBindings
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'DENY');
     res.setHeader('Referrer-Policy', 'no-referrer');
-    if (config.APP_MODE === 'auth-test') res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+    if (config.APP_MODE === 'auth-test' || config.AUTH_HOSTING === 'netlify') res.setHeader('X-Robots-Tag', 'noindex, nofollow');
     res.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'");
     try {
       const url = inspectRequest(req, config.API_ORIGIN, config.APP_MODE === 'local');
@@ -139,6 +139,11 @@ export async function createApplication(config: Config, options: { oauthBindings
       await enforceDashboardRate(deps.redis, principal, req.method ?? '', path);
       if (config.APP_MODE === 'auth-test' && req.method !== 'GET' && /\/(?:connections|auth-configs|mcp-keys|tool-policy|billing)(?:\/|$)/.test(path)) throw new AppError('UNAVAILABLE', 'External credentials, MCP keys and payments are disabled during authentication testing. Configure the reviewed live-test environment first.', 503);
       const body = req.method === 'GET' || req.method === 'HEAD' ? {} : await readBody(req);
+      if (config.DEVELOPMENT_ACCESS === 'github-read-only') {
+        if (path.includes('/auth-configs/') && req.method !== 'GET') throw new AppError('UNAVAILABLE', 'Custom provider credentials are disabled in this deployment.', 503);
+        if (path.includes('/billing') && req.method !== 'GET') throw new AppError('UNAVAILABLE', 'Payments are disabled in this development deployment.', 503);
+        if (path.includes('/mcp-keys') && req.method === 'POST' && body && typeof body === 'object' && (body as { allowWrite?: unknown }).allowWrite) throw new AppError('FORBIDDEN', 'Development keys must be read-only.', 403);
+      }
       let result: unknown;
       if (req.method === 'GET' && path === '/v1/me') result = await workspaces.me(principal);
       else if (req.method === 'GET' && path === '/v1/workspace') {

@@ -26,10 +26,11 @@ export async function reserveQuota(client: PoolClient, workspaceId: string, cap:
   );
   if (!result.rowCount) throw new AppError('QUOTA_EXCEEDED', 'Monthly invocation cap reached. No automatic overage charge. Wait for the next UTC month or upgrade.', 429);
 }
-export function invocationService(db: Database, redis: Redis, connections: ReturnType<typeof connectionService>, source: 'fixture' | 'live' = 'fixture') {
+export function invocationService(db: Database, redis: Redis, connections: ReturnType<typeof connectionService>, source: 'fixture' | 'live' = 'fixture', githubReadOnly = false) {
   return {
     async invoke(principal: ProjectPrincipal, slug: string, args: unknown) {
       const tool = implementedTools.find(item => item.slug === slug);
+      if (githubReadOnly && (!tool || tool.toolkit !== 'github' || tool.risk !== 'read')) throw new AppError('FORBIDDEN', 'Only GitHub reads are enabled in this development deployment.', 403);
       if (!tool) throw new AppError('FORBIDDEN', 'Tool is not enabled for this credential.', 403);
       const parsed = tool.schema.safeParse(args);
       if (!parsed.success) throw new AppError('INVALID_INPUT', 'Tool arguments do not match the input schema.');

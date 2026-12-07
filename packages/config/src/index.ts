@@ -22,6 +22,8 @@ export function serverVaultKeys(raw: string, activeId: string): Record<string, s
 const envSchema = z.object({
   APP_MODE: z.enum(['local', 'auth-test', 'live-test', 'production']),
   AUTH_HOSTING: z.enum(['loopback', 'netlify']).default('loopback'),
+  DEVELOPMENT_ACCESS: z.enum(['none', 'github-read-only']).default('none'),
+  DEVELOPMENT_OWNER_SUBJECTS: optional,
   APP_NAME: z.string().trim().min(1).max(64).default('ConnectHub'),
   WEB_ORIGIN: origin,
   API_ORIGIN: origin,
@@ -70,8 +72,11 @@ const envSchema = z.object({
   if (env.APP_MODE === 'local' || env.APP_MODE === 'auth-test') {
     if (env.VAULT_BACKEND !== 'kms' || env.SERVER_VAULT_KEYRING || env.SERVER_VAULT_ACTIVE_KEY_ID) fail('VAULT_BACKEND', 'Server vault unavailable in fixture/auth-only profiles');
   }
-  if (env.AUTH_HOSTING !== 'loopback' && env.APP_MODE !== 'auth-test') fail('AUTH_HOSTING', 'Hosted authentication is development-auth only');
-  if (env.AUTH_DATABASE_PROVIDER === 'supabase' && env.APP_MODE !== 'auth-test') fail('AUTH_DATABASE_PROVIDER', 'Supabase public-endpoint exception is development-auth only');
+  const githubDevelopment = env.APP_MODE === 'live-test' && env.AUTH_HOSTING === 'netlify' && env.DEVELOPMENT_ACCESS === 'github-read-only';
+  if (env.DEVELOPMENT_ACCESS !== 'none' && !githubDevelopment) fail('DEVELOPMENT_ACCESS', 'GitHub development access requires the explicit Netlify live-test profile');
+  if (!githubDevelopment && env.DEVELOPMENT_OWNER_SUBJECTS) fail('DEVELOPMENT_OWNER_SUBJECTS', 'Owner restriction belongs to GitHub development profile');
+  if (env.AUTH_HOSTING !== 'loopback' && env.APP_MODE !== 'auth-test' && !githubDevelopment) fail('AUTH_HOSTING', 'Hosted authentication is development-auth only');
+  if (env.AUTH_DATABASE_PROVIDER === 'supabase' && env.APP_MODE !== 'auth-test' && !githubDevelopment) fail('AUTH_DATABASE_PROVIDER', 'Supabase public-endpoint exception is development-auth only');
   if (env.APP_MODE === 'local') {
     if (env.API_BIND_HOST !== '127.0.0.1') fail('API_BIND_HOST', 'Local mode must bind loopback');
     for (const key of ['WEB_ORIGIN', 'API_ORIGIN', 'DATABASE_URL', 'REDIS_URL'] as const) {
@@ -83,8 +88,9 @@ const envSchema = z.object({
     for (const key of ['GITHUB_APP_CLIENT_SECRET', 'NOTION_CLIENT_SECRET', 'LINEAR_CLIENT_SECRET', 'SLACK_CLIENT_SECRET', 'GOOGLE_CLIENT_SECRET', 'HUBSPOT_CLIENT_SECRET', 'SENTRY_DSN'] as const) {
       if (env[key]) fail(key, 'External credentials/telemetry forbidden in local fixture profile');
     }
-  } else if (env.APP_MODE === 'auth-test') {
-    // Real Clerk only. No provider credentials, local identities, vault or billing.
+  } else if (env.APP_MODE === 'auth-test' || githubDevelopment) {
+    // Reviewed development profiles share strict Clerk, database and cache boundaries.
+    // Provider credentials/vault are allowed only in explicit GitHub read-only mode.
     if (env.API_BIND_HOST !== '127.0.0.1') fail('API_BIND_HOST', 'Authentication test must not open a public listener');
     if (env.AUTH_HOSTING === 'loopback') {
       for (const key of ['WEB_ORIGIN', 'API_ORIGIN', 'REDIS_URL'] as const) {
@@ -120,7 +126,15 @@ const envSchema = z.object({
     // Lambda supplies AWS_REGION as platform metadata; it must not enable KMS.
     if (env.AWS_REGION && env.AUTH_HOSTING !== 'netlify') fail('AWS_REGION', 'Unavailable in loopback authentication testing');
     for (const key of ['LOCAL_SESSION_SECRET', 'LOCAL_VAULT_MASTER_KEY', 'AWS_KMS_KEY_ID', 'RAZORPAY_KEY_ID', 'RAZORPAY_KEY_SECRET', 'RAZORPAY_WEBHOOK_SECRET', 'RAZORPAY_PRO_PLAN_ID', 'NEXT_PUBLIC_RAZORPAY_KEY_ID', 'GITHUB_APP_CLIENT_ID', 'GITHUB_APP_CLIENT_SECRET', 'NOTION_CLIENT_ID', 'NOTION_CLIENT_SECRET', 'LINEAR_CLIENT_ID', 'LINEAR_CLIENT_SECRET', 'SLACK_CLIENT_ID', 'SLACK_CLIENT_SECRET', 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'HUBSPOT_CLIENT_ID', 'HUBSPOT_CLIENT_SECRET', 'SENTRY_DSN'] as const) {
-      if (env[key]) fail(key, 'Unavailable in authentication test profile');
+      if (githubDevelopment && ['GITHUB_APP_CLIENT_ID', 'GITHUB_APP_CLIENT_SECRET'].includes(key)) continue;
+      if (env[key]) fail(key, 'Unavailable in this development profile');
+    }
+    if (githubDevelopment) {
+      if (env.VAULT_BACKEND !== 'server') fail('VAULT_BACKEND', 'Development uses the approved server vault');
+      try { serverVaultKeys(env.SERVER_VAULT_KEYRING, env.SERVER_VAULT_ACTIVE_KEY_ID); }
+      catch { fail('SERVER_VAULT_KEYRING', 'Valid backed-up server keyring required'); }
+      if (!/^(user_[A-Za-z0-9]+)(,user_[A-Za-z0-9]+){0,3}$/.test(env.DEVELOPMENT_OWNER_SUBJECTS) || new Set(env.DEVELOPMENT_OWNER_SUBJECTS.split(',')).size !== env.DEVELOPMENT_OWNER_SUBJECTS.split(',').length) fail('DEVELOPMENT_OWNER_SUBJECTS', 'Exact development owner subject required');
+      if (!/^[A-Za-z0-9_.-]{1,100}$/.test(env.GITHUB_APP_CLIENT_ID) || !env.GITHUB_APP_CLIENT_SECRET) fail('GITHUB_APP_CLIENT_ID', 'Complete GitHub App configuration required');
     }
   } else {
     if (env.LOCAL_SESSION_SECRET || env.LOCAL_VAULT_MASTER_KEY || env.LOCAL_VAULT_KEY_ID !== 'local-v1') fail('APP_MODE', 'Local secrets forbidden outside local profile');

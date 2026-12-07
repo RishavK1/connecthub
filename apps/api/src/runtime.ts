@@ -61,8 +61,8 @@ export async function applicationRuntime(config: Config, db: Database, bindings?
     } catch (error) { await providers.close(); throw error; }
   }
   if (bindings) throw new Error('Injected OAuth bindings are forbidden in nonlocal application startup');
+  if (config.AUTH_DATABASE_PROVIDER === 'supabase') await assertRuntimeDatabaseRole(db);
   if (config.APP_MODE === 'auth-test') {
-    if (config.AUTH_DATABASE_PROVIDER === 'supabase') await assertRuntimeDatabaseRole(db);
     const contaminated = await db.query(`SELECT 1 WHERE EXISTS(SELECT 1 FROM users WHERE clerk_subject !~ '^user_[A-Za-z0-9]+$')
       OR EXISTS(SELECT 1 FROM credentials) OR EXISTS(SELECT 1 FROM connected_accounts) OR EXISTS(SELECT 1 FROM subscriptions)`);
     if (contaminated.rowCount) throw new Error('Authentication test requires a dedicated database without demo identities or external credentials');

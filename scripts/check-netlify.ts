@@ -3,7 +3,7 @@ import { parseConfig } from '../packages/config/src/index.ts';
 
 export function checkNetlify(environment: Record<string, string | undefined>, target: string | undefined) {
   if (!target || !['api', 'web'].includes(target)) throw new Error('Explicit API or web target required');
-  if (environment.APP_MODE !== 'auth-test' || environment.AUTH_HOSTING !== 'netlify') throw new Error('Netlify requires the authentication-only development profile');
+  if (environment.AUTH_HOSTING !== 'netlify' || !(environment.APP_MODE === 'auth-test' || (environment.APP_MODE === 'live-test' && environment.DEVELOPMENT_ACCESS === 'github-read-only'))) throw new Error('Netlify requires a reviewed authentication or GitHub read-only development profile');
   if (target === 'api') return parseConfig(environment);
   // Web builds must not receive API database, cache, vault or provider secrets.
   for (const key of ['DATABASE_URL', 'REDIS_URL', 'SERVER_VAULT_KEYRING', 'LOCAL_SESSION_SECRET', 'LOCAL_VAULT_MASTER_KEY', 'AWS_KMS_KEY_ID', 'RAZORPAY_KEY_SECRET', 'GITHUB_APP_CLIENT_SECRET', 'NOTION_CLIENT_SECRET', 'LINEAR_CLIENT_SECRET', 'SLACK_CLIENT_SECRET', 'GOOGLE_CLIENT_SECRET', 'HUBSPOT_CLIENT_SECRET']) {

@@ -18,6 +18,21 @@ const env = { ...parseEnv(readFileSync('.env.example', 'utf8')), APP_MODE: 'auth
   REDIS_URL: 'rediss://default:synthetic@synthetic.upstash.io:6379/0', CLERK_SECRET_KEY: 'sk_test_synthetic',
   NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: 'pk_test_synthetic', CLERK_ISSUER: 'https://synthetic.clerk.accounts.dev' };
 
+test('GitHub hosted development requires an explicit owner, server vault and narrow managed-service configuration', () => {
+  const development = { ...env, APP_MODE: 'live-test', DEVELOPMENT_ACCESS: 'github-read-only', DEVELOPMENT_OWNER_SUBJECTS: 'user_synthetic',
+    VAULT_BACKEND: 'server', SERVER_VAULT_KEYRING: JSON.stringify({ 'server-v1': '1'.repeat(64) }), SERVER_VAULT_ACTIVE_KEY_ID: 'server-v1',
+    GITHUB_APP_CLIENT_ID: 'Iv1.synthetic', GITHUB_APP_CLIENT_SECRET: 'synthetic-secret' };
+  assert.equal(parseConfig(development).DEVELOPMENT_ACCESS, 'github-read-only');
+  assert.doesNotThrow(() => checkNetlify(development, 'api'));
+  for (const change of [{ DEVELOPMENT_ACCESS: 'none' }, { DEVELOPMENT_OWNER_SUBJECTS: '' }, { APP_MODE: 'production' },
+    { APP_MODE: 'auth-test' }, { AUTH_HOSTING: 'loopback' }, { VAULT_BACKEND: 'kms' }, { SERVER_VAULT_KEYRING: '' },
+    { GITHUB_APP_CLIENT_SECRET: '' }, { NOTION_CLIENT_SECRET: 'synthetic' }, { BILLING_ENABLED: 'true' },
+    { DATABASE_SCHEMA: 'public' }, { REDIS_URL: development.REDIS_URL.replace('rediss:', 'redis:') },
+    { DATABASE_URL: development.DATABASE_URL.replace('connecthub_app.', 'postgres.') }]) {
+    assert.throws(() => parseConfig({ ...development, ...change }), ConfigurationError);
+  }
+});
+
 test('hosted API accepts only its canonical Host and ignores forwarded host claims', () => {
   const request = (host: string) => ({ headers: { host, 'x-forwarded-host': new URL(env.API_ORIGIN).host }, rawHeaders: [], url: '/v1/me' }) as unknown as IncomingMessage;
   assert.equal(inspectRequest(request(new URL(env.API_ORIGIN).host), env.API_ORIGIN).pathname, '/v1/me');
