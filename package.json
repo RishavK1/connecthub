@@ -47,7 +47,8 @@
     "setup:vault": "node scripts/prepare-server-vault.mjs",
     "rotate:vault:server": "node --env-file=.env scripts/rotate-server-vault.ts",
     "setup:netlify": "node scripts/prepare-netlify.ts",
-    "doctor:netlify": "node scripts/doctor-netlify.ts"
+    "doctor:netlify": "node scripts/doctor-netlify.ts",
+    "setup:github": "node scripts/setup-github.ts"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",
