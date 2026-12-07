@@ -1,6 +1,5 @@
 # Monorepo package directory: apps/web; base directory: repository root.
 [build]
-  base = "/"
   command = "node scripts/build-web.mjs"
   publish = "apps/web/.next"
 
