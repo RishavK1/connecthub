@@ -15,6 +15,7 @@ export function managementOpenApi(origin: string) {
     billingSimulate: z.strictObject({ subscriptionId: z.uuid(), outcome: z.enum(['captured', 'failed']), confirmation: z.literal('SIMULATE PAYMENT') }),
     reconnectFixture: z.strictObject({ confirmation: z.enum(['RECONNECT FIXTURE', 'RECONNECT OAUTH']) }),
     oauthStart: z.strictObject({ installationId: z.number().int().min(0).max(2147483647).default(0) }),
+    installation: z.strictObject({ installationId: z.number().int().positive().max(2147483647) }),
     archive: z.strictObject({ confirmation: z.literal('ARCHIVE PROJECT') }), fixture: z.strictObject({ label: nameSchema }),
     default: z.strictObject({ accountId: z.uuid() }),
     policy: z.strictObject({ mode: z.enum(['direct', 'discovery']), toolkit: z.enum(['github', 'notion', 'linear', 'slack', 'calendar', 'sheets', 'gmail', 'hubspot']).optional(), enabledTools: z.array(z.string().min(1).max(100)).max(48), writeTools: z.array(z.string().min(1).max(100)).max(16), acknowledgedAccountId: z.uuid().optional(), acknowledgedAccounts: z.array(z.strictObject({ toolkit: z.string().min(1).max(80), accountId: z.uuid() })).max(8).optional(), confirmWriteRisk: z.boolean().default(false) }),
@@ -36,6 +37,9 @@ export function managementOpenApi(origin: string) {
   add('/v1/local/sign-in', 'POST', 'Explicit local demo identity; nonlocal unavailable', 'demo', true);
   add('/v1/local/sign-out', 'POST', 'Revoke local dashboard session');
   add('/v1/me', 'GET', 'Current owner/workspace/default project/entitlements');
+  add('/v1/connection-view', 'GET', 'Current owner connection page data in one authenticated request');
+  paths['/v1/connection-view']!.get!.parameters = [{ name: 'toolkit', in: 'query', schema: { type: 'string', enum: ['github', 'notion', 'linear', 'slack', 'calendar', 'sheets', 'gmail', 'hubspot'] } }];
+  add('/v1/projects/{projectId}/connections/github/installation', 'POST', 'Choose an accessible GitHub account from unexpired owner-bound choices and restart authorization', 'installation');
   add('/v1/workspace', 'GET', 'Current owned workspace');
   add('/v1/workspace', 'PATCH', 'Rename owned workspace', 'workspace');
   add('/v1/workspace', 'DELETE', 'Disable and queue owned workspace removal; recent sign-in required', 'deleteWorkspace');

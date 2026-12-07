@@ -7,7 +7,10 @@ import { implementedTools } from '../../../../../packages/integrations/src/regis
 import type { credentialVault, Envelope } from '../vault/vault.ts';
 import { providerCredentialSchema } from './refresh.ts';
 import type { oauthStateService } from './state.ts';
-export function oauthCallbackService(db: Database, vault: ReturnType<typeof credentialVault>, states: ReturnType<typeof oauthStateService>, apiOrigin: string) {
+import { InstallationChoiceRequired } from '../../../../../packages/integration-core/src/oauth.ts';
+export class InstallationChoicePending extends Error {}
+export function oauthCallbackService(db: Database, vault: ReturnType<typeof credentialVault>, states: ReturnType<typeof oauthStateService>, apiOrigin: string,
+  saveChoices?: (principal: import('../../../../../packages/contracts/src/index.ts').Principal, projectId: string, choices: { id: number; label: string }[]) => Promise<void>) {
   return async (adapter: OAuthAdapter, state: string, code: string, error?: string) => {
      const bound = await states.consume({ state, provider: adapter.provider, callbackUri: `${apiOrigin}/v1/oauth/callback/${adapter.provider}` });
      if (error || !code || code.length > 512) throw new AppError('RECONNECT_REQUIRED', 'Provider authorization denied or callback invalid. Start again.', 403);
@@ -29,7 +32,15 @@ export function oauthCallbackService(db: Database, vault: ReturnType<typeof cred
     const tokens = await adapter.exchange({ code, verifier: bound.verifier, callbackUri: `${apiOrigin}/v1/oauth/callback/${adapter.provider}` });
     let saved = false;
     try {
-      const identity = await adapter.identify(tokens, bound.installationId);
+      let identity;
+      try { identity = await adapter.identify(tokens, bound.installationId); }
+      catch (error) {
+        if (error instanceof InstallationChoiceRequired && adapter.provider === 'github' && !bound.reconnect && saveChoices) {
+          await saveChoices(bound.principal, bound.projectId, error.choices);
+          throw new InstallationChoicePending();
+        }
+        throw error;
+      }
       const installationId = adapter.provider === 'github' && bound.installationId === 0 ? identity.installationId : bound.installationId;
       if (adapter.provider === 'github' && (!Number.isSafeInteger(installationId) || !installationId || installationId < 1 || installationId > 2147483647)) throw new AppError('PERMISSION_REQUIRED', 'A verified GitHub App installation is required.', 403);
       const id = randomUUID();

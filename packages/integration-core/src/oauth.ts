@@ -5,6 +5,10 @@ export type ProviderTokens = {
   providerReference?: string | undefined;
 };
 export type ProviderIdentity = { reference: string; label: string; permissions: string[]; senderEmail?: string; installationId?: number };
+export class InstallationChoiceRequired extends Error {
+  readonly choices: { id: number; label: string }[];
+  constructor(choices: { id: number; label: string }[]) { super('Choose a provider account.'); this.choices = choices; }
+}
 export interface OAuthAdapter {
   readonly provider: string;
   readonly source: 'fixture' | 'live';

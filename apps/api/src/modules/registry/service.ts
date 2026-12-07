@@ -9,7 +9,7 @@ const catalogQuery = z.strictObject({
   cursor: z.string().regex(/^\d{1,6}$/).default('0'),
   limit: z.string().regex(/^\d{1,3}$/).default('20').transform(Number).refine(n => n >= 1 && n <= 100),
 });
-export function registryService(db: Database, options: { source?: 'fixture' | 'live'; oauthProviders?: readonly string[] } = {}) {
+export function registryService(db: Database, options: { source?: 'fixture' | 'live'; oauthProviders?: readonly string[]; githubAppSlug?: string } = {}) {
   const source = options.source ?? 'fixture';
   const configured = new Set(options.oauthProviders ?? []);
   const availability = <T extends { slug: string; availability: string }>(row: T) => source === 'fixture' ? { ...row, oauthAvailable: false } :
@@ -37,7 +37,9 @@ export function registryService(db: Database, options: { source?: 'fixture' | 'l
          JOIN tool_versions v ON v.tool_id=t.id AND v.version=t.current_version WHERE t.toolkit_slug=$1 ORDER BY t.slug`, [slug],
       );
       const toolkit = availability(result.rows[0]);
-      return { ...toolkit, tools: tools.rows, unavailableReason: toolkit.availability === 'unavailable' ?
+      return { ...toolkit, tools: tools.rows,
+        installationUrl: slug === 'github' && source === 'live' && configured.has('github') && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(options.githubAppSlug ?? '') ? `https://github.com/apps/${options.githubAppSlug}/installations/new` : null,
+        unavailableReason: toolkit.availability === 'unavailable' ?
         (source === 'live' ? 'Provider OAuth is not configured in this environment. The operator must configure the reviewed provider app before connecting an account.' : 'Provider adapter is not enabled.') : null };
     },
   };

@@ -44,7 +44,7 @@ export async function createApplication(config: Config, options: { oauthBindings
   try { runtime = await applicationRuntime(config, deps.db, options.oauthBindings); }
   catch (error) { await deps.close(); throw error; }
   const { vault, billing } = runtime;
-  const registry = registryService(deps.db, { source: runtime.source, oauthProviders: runtime.bindings.map(binding => binding.adapter.provider) });
+  const registry = registryService(deps.db, { source: runtime.source, oauthProviders: runtime.bindings.map(binding => binding.adapter.provider), githubAppSlug: config.GITHUB_APP_SLUG });
   const providers = runtime.providers;
   const oauth = providerOAuthService(deps.db, deps.redis, vault,
     { apiOrigin: config.API_ORIGIN, mode: config.APP_MODE, bindings: runtime.bindings });
@@ -104,7 +104,7 @@ export async function createApplication(config: Config, options: { oauthBindings
           prompt: z.string().max(100).optional(), hd: z.string().max(253).optional(),
         }).refine(value => Boolean(value.code) !== Boolean(value.error)), Object.fromEntries(url.searchParams));
         const completed = await oauth.complete(path.split('/')[4]!, input);
-        const redirect = new URL('/app/connections', config.WEB_ORIGIN);
+        const redirect = new URL(completed.outcome === 'choose_installation' ? '/app/apps/github' : '/app/connections', config.WEB_ORIGIN);
         redirect.searchParams.set('oauth', completed.outcome);
         res.statusCode = 303;
         res.setHeader('Location', redirect.toString());
@@ -148,7 +148,19 @@ export async function createApplication(config: Config, options: { oauthBindings
         if (path.includes('/mcp-keys') && req.method === 'POST' && body && typeof body === 'object' && (body as { allowWrite?: unknown }).allowWrite) throw new AppError('FORBIDDEN', 'Development keys must be read-only.', 403);
       }
       let result: unknown;
-      if (req.method === 'GET' && path === '/v1/me') result = await workspaces.me(principal);
+      if (req.method === 'GET' && path === '/v1/connection-view') {
+        const input = parseInput(z.strictObject({ toolkit: z.enum(['github', 'notion', 'linear', 'slack', 'calendar', 'sheets', 'gmail', 'hubspot']).optional() }), Object.fromEntries(url.searchParams));
+        const me = await workspaces.me(principal);
+        await ownedProject(deps.db, principal, me.default_project_id);
+        const [accounts, detail, policy, installations] = await Promise.all([
+          deps.db.query("SELECT id,project_id,toolkit_slug,label,status,scopes,expires_at,last_used_at,source FROM connected_accounts WHERE workspace_id=$1 AND project_id=$2 AND owner_user_id=$3 AND source=$4 ORDER BY (status IN ('active','needs_reauth','error')) DESC,created_at DESC,id LIMIT 100", [principal.workspaceId, me.default_project_id, principal.userId, runtime.source]),
+          input.toolkit ? registry.detail(input.toolkit) : null,
+          input.toolkit ? policies.get(principal, me.default_project_id) : null,
+          input.toolkit === 'github' ? oauth.installationChoices(principal, me.default_project_id) : { items: [], pending: false },
+        ]);
+        result = { me, accounts: accounts.rows, detail, policy, installations };
+      }
+      else if (req.method === 'GET' && path === '/v1/me') result = await workspaces.me(principal);
       else if (req.method === 'GET' && path === '/v1/workspace') {
         const me = await workspaces.me(principal);
         result = { id: me.workspace_id, name: me.workspace_name };
@@ -167,6 +179,9 @@ export async function createApplication(config: Config, options: { oauthBindings
       } else if (/^\/v1\/projects\/[^/]+\/connections\/(github|notion|linear|slack|calendar|sheets|gmail|hubspot)\/oauth\/start$/.test(path) && req.method === 'POST') {
         const input = parseInput(z.strictObject({ installationId: z.number().int().min(0).max(2147483647).default(0) }), body);
         result = await oauth.start(principal, parseInput(idSchema, path.split('/')[3]), path.split('/')[5]!, input.installationId);
+      } else if (/^\/v1\/projects\/[^/]+\/connections\/github\/installation$/.test(path) && req.method === 'POST') {
+        const input = parseInput(z.strictObject({ installationId: z.number().int().positive().max(2147483647) }), body);
+        result = await oauth.selectInstallation(principal, parseInput(idSchema, path.split('/')[3]), input.installationId);
       } else if (/^\/v1\/projects\/[^/]+\/connections\/[^/]+\/reconnect$/.test(path) && req.method === 'POST') {
         const input = parseInput(z.strictObject({ confirmation: z.enum(['RECONNECT FIXTURE', 'RECONNECT OAUTH']) }), body);
         const projectId = parseInput(idSchema, path.split('/')[3]);

@@ -5,6 +5,7 @@ import { startGithubFixture } from '../../packages/test-fixtures/src/github.ts';
 import { boundedHttp, isPublicAddress } from '../../packages/integration-core/src/http.ts';
 import { githubTools, identifyGithub } from '../../packages/integrations/src/github.ts';
 import type { ProviderHttp } from '../../packages/integration-core/src/index.ts';
+import { InstallationChoiceRequired } from '../../packages/integration-core/src/oauth.ts';
 
 test('GitHub discovers personal installations without IDs and refuses ambiguous, suspended or truncated selections', async () => {
   const installation = (id: number, account = 42, suspended_at: string | null = null) => ({ id, account: { id: account }, suspended_at, permissions: { metadata: 'read', issues: 'read' } });
@@ -13,9 +14,9 @@ test('GitHub discovers personal installations without IDs and refuses ambiguous,
     return identifyGithub({ http, requestId: randomUUID(), permissions: [], installationId });
   };
   assert.equal((await identify([installation(7)])).installationId, 7);
-  assert.equal((await identify([installation(7), installation(8, 99)])).installationId, 7);
+  await assert.rejects(() => identify([installation(7), installation(8, 99)]), InstallationChoiceRequired);
   assert.equal((await identify([installation(8, 99)])).installationId, 8);
-  for (const entries of [[], [installation(7, 42, '2026-01-01')], [installation(8, 99), installation(9, 100)]]) await assert.rejects(() => identify(entries), { code: 'PERMISSION_REQUIRED' });
+  for (const entries of [[], [installation(7, 42, '2026-01-01')], [installation(8, 99), installation(9, 100)]]) await assert.rejects(() => identify(entries), InstallationChoiceRequired);
   await assert.rejects(() => identify([installation(8, 99)], 101), { code: 'PERMISSION_REQUIRED' });
   await assert.rejects(() => identify([installation(7)], 1, 99), { code: 'PERMISSION_REQUIRED' });
   assert.equal((await identify([installation(8, 99), installation(9, 100)], 2, 9)).installationId, 9);

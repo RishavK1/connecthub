@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { defineTool, type AuthorizedProviderContext, type NormalizedResult } from '../../integration-core/src/index.ts';
 import { AppError } from '../../contracts/src/index.ts';
+import { InstallationChoiceRequired } from '../../integration-core/src/oauth.ts';
 export const githubManifest = {
   slug: 'github', version: '1.0.0', apiVersion: '2026-03-10', allowedHosts: ['api.github.com'],
   auth: 'GitHub App expiring user token with an accessible installation. No personal access token connection in v1.',
@@ -43,15 +44,15 @@ export const githubTools = [
 ];
 export async function identifyGithub(ctx: AuthorizedProviderContext) {
   const identity = output(z.object({ id: z.number().int().positive(), login: z.string().min(1).max(80) }), (await ctx.http.request({ method: 'GET', path: '/user', safeRead: true })).data);
-  const installations = output(z.object({ total_count: z.number().int().nonnegative().optional(), installations: z.array(z.object({ id: number, suspended_at: z.string().nullable(), account: z.object({ id: z.number().int().positive() }).optional(), permissions: z.object({ metadata: z.enum(['read', 'write']).optional(), issues: z.enum(['read', 'write']).optional() }) })).max(100) }),
+  const installations = output(z.object({ total_count: z.number().int().nonnegative().optional(), installations: z.array(z.object({ id: number, suspended_at: z.string().nullable(), account: z.object({ id: z.number().int().positive(), login: z.string().min(1).max(100).optional() }).optional(), permissions: z.object({ metadata: z.enum(['read', 'write']).optional(), issues: z.enum(['read', 'write']).optional() }) })).max(100) }),
     (await ctx.http.request({ method: 'GET', path: '/user/installations?per_page=100&page=1', safeRead: true })).data);
   const active = installations.installations.filter(item => !item.suspended_at);
   // A zero ID means discover from the authorized user's App installations.
-  // Prefer their personal installation; never guess between organizations or
-  // silently choose from an incomplete bounded page.
-  const personal = active.filter(item => item.account?.id === identity.id);
+  // Never guess between accounts or choose from an incomplete bounded page.
   const complete = installations.total_count === undefined ? installations.installations.length < 100 : installations.total_count <= installations.installations.length;
-  const candidates = personal.length === 1 ? personal : complete && active.length === 1 ? active : [];
+  if (ctx.installationId === 0 && complete && active.length === 0) throw new InstallationChoiceRequired([]);
+  if (ctx.installationId === 0 && complete && active.length > 1) throw new InstallationChoiceRequired(active.map(item => ({ id: item.id, label: item.account?.login ?? 'GitHub account' })));
+  const candidates = complete && active.length === 1 ? active : [];
   const installation = ctx.installationId === 0 ? candidates[0] : active.find(item => item.id === ctx.installationId);
   if (!installation) throw new AppError('PERMISSION_REQUIRED', active.length ? 'Multiple GitHub organizations require an account-selection flow that is not available yet. Your connection was not saved.' : 'Install the configured GitHub App on your GitHub account, select its repositories, then connect again.', 403);
   const permissions = ['metadata:read'];

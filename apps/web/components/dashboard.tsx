@@ -6,7 +6,7 @@ import { BillingPanel, type BillingView } from './billing-panel';
 import { openTestSubscriptionCheckout, type CheckoutPreparation } from '../lib/razorpay';
 const api = process.env.NEXT_PUBLIC_API_ORIGIN || 'http://localhost:4000';
 type Me = { display_name: string; workspace_name: string; default_project_id: string; plan: string; limits: { projects: number; keys: number; accounts: number; invocations: number } };
-type Toolkit = { slug: string; name: string; description: string; category: string; availability: string; connected: boolean; oauthAvailable?: boolean };
+type Toolkit = { slug: string; name: string; description: string; category: string; availability: string; connected: boolean; oauthAvailable?: boolean; installationUrl?: string | null };
 type Tool = { slug: string; title: string; description: string; risk: 'read' | 'write'; required_permissions: string[]; schema: object };
 type Account = { id: string; label: string; toolkit_slug: string; status: string; scopes: string[]; source: string; last_used_at: string | null };
 type Key = { id: string; label: string; public_prefix: string; allow_write: boolean; revoked_at: string | null; expires_at: string };
@@ -26,6 +26,7 @@ export function Dashboard({ name, auth, authOnly = false, readOnlyDevelopment = 
   const [apps, setApps] = useState<Toolkit[]>([]);
   const [detail, setDetail] = useState<(Toolkit & { tools: Tool[]; unavailableReason: string | null }) | null>(null);
   const [policy, setPolicy] = useState<Policy | null>(null);
+  const [installations, setInstallations] = useState<{ items: { id: number; label: string }[]; pending: boolean }>({ items: [], pending: false });
   const [keys, setKeys] = useState<Key[]>([]);
   const [usage, setUsage] = useState<Usage | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
@@ -42,10 +43,16 @@ export function Dashboard({ name, auth, authOnly = false, readOnlyDevelopment = 
   const [busy, setBusy] = useState(false);
   const [revision, setRevision] = useState(0);
   async function request<T>(path: string, method = 'GET', body?: unknown, credential = token, signal?: AbortSignal): Promise<T> {
-    const bearer = auth ? await auth.getToken() : credential;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let bearer: string | null;
+    try {
+      bearer = auth ? await Promise.race([auth.getToken(), new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Session refresh timed out. Retry or sign in again.')), 15000);
+      })]) : credential;
+    } finally { if (timer) clearTimeout(timer); }
     if (!bearer) { router.replace('/sign-in'); throw new Error('Session expired. Sign in again.'); }
     const response = await fetch(`${api}${path}`, {
-      method, signal: signal || AbortSignal.timeout(15000),
+      method, signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000),
       headers: { Authorization: `Bearer ${bearer}`, ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
     });
@@ -71,6 +78,12 @@ export function Dashboard({ name, auth, authOnly = false, readOnlyDevelopment = 
     setLoading(true); setError('');
     void (async () => {
       try {
+        const connectionSlug = pathname.match(/^\/app\/apps\/([a-z]+)$/)?.[1];
+        if (pathname === '/app/connections' || connectionSlug) {
+          const view = await request<{ me: Me; accounts: Account[]; detail: (Toolkit & { tools: Tool[]; unavailableReason: string | null }) | null; policy: Policy | null; installations: { items: { id: number; label: string }[]; pending: boolean } }>(`/v1/connection-view${connectionSlug ? `?toolkit=${encodeURIComponent(connectionSlug)}` : ''}`, 'GET', undefined, token, controller.signal);
+          if (!controller.signal.aborted) { setMe(view.me); setAccounts(view.accounts); setDetail(view.detail); setPolicy(view.policy); setInstallations(view.installations); }
+          return;
+        }
         const identity = await request<Me>('/v1/me', 'GET', undefined, token, controller.signal);
         setMe(identity);
         const project = identity.default_project_id;
@@ -147,12 +160,19 @@ export function Dashboard({ name, auth, authOnly = false, readOnlyDevelopment = 
                   const result = await request<{ authorizationUrl: string }>(`/v1/projects/${project}/connections/${detail.slug}/oauth/start`, 'POST', {});
                   window.location.assign(result.authorizationUrl);
                 }, 'Opening provider authorization.'); }}>
-                  {detail.slug === 'github' && <p>Approve access on GitHub. We detect your personal account’s existing App installation automatically. First-time App installation and organization selection still require completion before public launch.</p>}
+                  {detail.slug === 'github' && <p>Choose the GitHub account and repositories you want to connect. Your credentials stay encrypted on the server.</p>}
                   <button className="primary" disabled={busy || !detail.oauthAvailable}>Connect {detail.name}</button>
+                  {detail.slug === 'github' && detail.installationUrl && <p>First time connecting this account? <a href={detail.installationUrl} target="_blank" rel="noopener noreferrer">Install the GitHub App and select repositories (opens a new tab)</a>, then return here and click Connect GitHub.</p>}
                   {!detail.oauthAvailable && <p className="notice">{detail.unavailableReason}</p>}
                 </form></> : <><h2>Connect a local fixture</h2><p>No {detail.name} login or real token is needed. This calls a local provider HTTP fixture and encrypts its credential.</p>
               <form onSubmit={event => { const values = form(event); void perform(async () => { await request(`/v1/projects/${project}/local/${detail.slug}-fixture`, 'POST', { label: values.get('label') }); }, `Local ${detail.name} fixture connected.`); }}>
                 <label>Account label<input name="label" required maxLength={80} defaultValue={`${detail.name} local fixture`} /></label><button className="primary" disabled={busy}>{busy ? 'Connecting…' : 'Connect fixture'}</button></form></>}
+              {detail.slug === 'github' && installations.pending && <section className="notice"><h2>{installations.items.length ? 'Choose a GitHub account' : 'Install the GitHub App'}</h2>
+                <p>{installations.items.length ? 'Select the personal account or organization for this connection. GitHub will confirm access before saving it.' : 'No active installation was found. Install the App using the link above, then connect again.'}</p>
+                <div className="actions">{installations.items.map(item => <button key={item.id} disabled={busy} onClick={() => { void perform(async () => {
+                  const result = await request<{ authorizationUrl: string }>(`/v1/projects/${project}/connections/github/installation`, 'POST', { installationId: item.id });
+                  window.location.assign(result.authorizationUrl);
+                }, 'Opening GitHub account authorization.'); }}>{item.label}</button>)}</div></section>}
               <h2>Selected account</h2>{!matching.length ? <p>No active account. Connect {auth ? 'an authorized account' : 'a fixture'} to enable read tools.</p> : <ul className="ledger">{matching.map(account => <li key={account.id}><strong>{account.label}</strong><p>Permissions: {account.scopes.join(', ')}. Source: {account.source}.</p><button disabled={busy || account.id === defaultAccount} onClick={() => perform(async () => { await request(`/v1/projects/${project}/defaults/${detail.slug}`, 'PUT', { accountId: account.id }); }, 'Default account selected. Write tools disabled until reviewed again.')}>{account.id === defaultAccount ? 'Default account' : 'Use as default'}</button></li>)}</ul>}
               <h2>Tool permissions</h2><p>Writes modify the selected provider account and may notify collaborators. Enabling them confirms the selected account above. Keys also need explicit write permission.</p>
               {policy && <form key={JSON.stringify(policy)} onSubmit={event => {

@@ -12,6 +12,7 @@ import { providerOAuthService, type OAuthBinding } from '../../apps/api/src/modu
 import { githubOAuthAdapter } from '../../packages/integrations/src/github-oauth.ts';
 import { startGithubFixture } from '../../packages/test-fixtures/src/github.ts';
 import { boundedHttp } from '../../packages/integration-core/src/http.ts';
+import { InstallationChoiceRequired } from '../../packages/integration-core/src/oauth.ts';
 
 const config = parseConfig(process.env);
 if (config.APP_MODE !== 'local' || new URL(config.DATABASE_URL).port !== '15432') throw new Error('Local Compose database required');
@@ -24,7 +25,12 @@ test('OAuth HTTP callback to official MCP SDK dispatch: fixed redirect, encrypte
     headers: basic ? { Authorization: `Basic ${Buffer.from('fixture-client:fixture-secret').toString('base64')}` } : {} });
   const real = githubOAuthAdapter({ clientId: 'fixture-client', clientSecret: 'fixture-secret', callbackUri, boundary: { tokenHttp: http(''), apiHttp: http } });
   let denyProviderToken = false;
-  const binding: OAuthBinding = { adapter: { ...real, source: 'fixture' }, providerHttp: token => http(denyProviderToken ? 'fixture-rejected-access-token' : token) };
+  let requireChoice = false;
+  let missingInstallation = false;
+  const binding: OAuthBinding = { adapter: { ...real, source: 'fixture', async identify(tokens, installationId) {
+    if (requireChoice && installationId === 0) throw new InstallationChoiceRequired(missingInstallation ? [] : [{ id: 1, label: 'Synthetic organization' }]);
+    return real.identify(tokens, installationId);
+  } }, providerHttp: token => http(denyProviderToken ? 'fixture-rejected-access-token' : token) };
   // HTTPS canonical callback contract is exercised over a loopback test server,
   // not presented as TLS or real-provider verification.
   const app = await createApplication({ ...config, API_ORIGIN: origin }, { oauthBindings: [binding] });
@@ -57,7 +63,30 @@ test('OAuth HTTP callback to official MCP SDK dispatch: fixed redirect, encrypte
       assert.ok(!response.headers.get('location')!.includes(code));
       return path;
     };
-    const path = await complete(await service.start(owner, project, 'github', 0));
+    requireChoice = true;
+    missingInstallation = true;
+    const firstInstall = new URL((await service.start(owner, project, 'github', 0)).authorizationUrl);
+    const firstCode = fixture.issueCode(firstInstall.searchParams.get('code_challenge')!, callbackUri);
+    assert.equal((await service.complete('github', { state: firstInstall.searchParams.get('state')!, code: firstCode })).outcome, 'choose_installation');
+    assert.deepEqual(await service.installationChoices(owner, project), { items: [], pending: true });
+    assert.equal((await app.db.query('SELECT id FROM credentials WHERE workspace_id=$1', [owner.workspaceId])).rowCount, 0);
+    missingInstallation = false;
+    const choosing = new URL((await service.start(owner, project, 'github', 0)).authorizationUrl);
+    const selectionCode = fixture.issueCode(choosing.searchParams.get('code_challenge')!, callbackUri);
+    const selectionResponse = await fetch(`${base}/v1/oauth/callback/github?${new URLSearchParams({ state: choosing.searchParams.get('state')!, code: selectionCode })}`, { redirect: 'manual' });
+    assert.equal(selectionResponse.status, 303);
+    assert.equal(selectionResponse.headers.get('location'), `${config.WEB_ORIGIN}/app/apps/github?oauth=choose_installation`);
+    assert.deepEqual((await service.installationChoices(owner, project)).items, [{ id: 1, label: 'Synthetic organization' }]);
+    const metadata = await app.redis.get(`github:choices:${owner.workspaceId}:${owner.userId}:${project}`);
+    assert.ok(metadata && !/accessToken|refreshToken|ghu_|ghr_/.test(metadata));
+    assert.ok(await app.redis.ttl(`github:choices:${owner.workspaceId}:${owner.userId}:${project}`) > 0);
+    await assert.rejects(() => service.installationChoices(other, project), { code: 'NOT_FOUND' });
+    await assert.rejects(() => service.selectInstallation(owner, project, 99), { code: 'INVALID_INPUT' });
+    const selected = await service.selectInstallation(owner, project, 1);
+    assert.equal((await service.installationChoices(owner, project)).pending, false);
+    await assert.rejects(() => service.selectInstallation(owner, project, 1), { code: 'INVALID_INPUT' });
+    requireChoice = false;
+    const path = await complete(selected);
     assert.equal((await fetch(base + path)).status, 400);
     const account = (await app.db.query('SELECT id,credential_id FROM connected_accounts WHERE workspace_id=$1', [owner.workspaceId])).rows[0];
     await assert.rejects(() => service.reconnect(other, project, account.id), { code: 'NOT_FOUND' });

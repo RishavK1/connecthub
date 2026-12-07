@@ -6,8 +6,9 @@ import type { AuthorizedProviderContext, ProviderHttp } from '../../../../../pac
 import { implementedTools } from '../../../../../packages/integrations/src/registry.ts';
 import type { credentialVault, Envelope } from '../vault/vault.ts';
 import { oauthStateService } from './state.ts';
-import { oauthCallbackService } from './callback.ts';
+import { oauthCallbackService, InstallationChoicePending } from './callback.ts';
 import { providerCredentialSchema, providerRefreshService } from './refresh.ts';
+import { z } from 'zod';
 
 // Trusted server composition only, never accepted in HTTP input or tool args.
 // Live factories must supply fixed provider HTTP origins. Fixtures are explicit,
@@ -26,7 +27,11 @@ export function providerOAuthService(db: Database, redis: Redis, vault: ReturnTy
     bindings.set(adapter.provider, binding);
   }
   const states = oauthStateService(db, vault, options.apiOrigin, options.mode);
-  const callback = oauthCallbackService(db, vault, states, options.apiOrigin);
+  const choiceKey = (principal: Principal, projectId: string) => `github:choices:${principal.workspaceId}:${principal.userId}:${projectId}`;
+  const choiceSchema = z.array(z.strictObject({ id: z.number().int().positive().max(2147483647), label: z.string().min(1).max(100) })).max(100);
+  const callback = oauthCallbackService(db, vault, states, options.apiOrigin, async (principal, projectId, choices) => {
+    await redis.set(choiceKey(principal, projectId), JSON.stringify(choiceSchema.parse(choices)), 'EX', 600);
+  });
   const refresh = providerRefreshService(db, redis, vault);
   const bindingFor = (provider: string) => {
     const binding = bindings.get(provider);
@@ -39,7 +44,21 @@ export function providerOAuthService(db: Database, redis: Redis, vault: ReturnTy
       return states.start(principal, projectId, bindingFor(provider).adapter, installationId, reconnectAccountId);
     },
     async complete(provider: string, input: { state: string; code?: string | undefined; error?: string | undefined }) {
-      return callback(bindingFor(provider).adapter, input.state, input.code ?? '', input.error);
+      try { return await callback(bindingFor(provider).adapter, input.state, input.code ?? '', input.error); }
+      catch (error) { if (error instanceof InstallationChoicePending) return { outcome: 'choose_installation' as const }; throw error; }
+    },
+    async installationChoices(principal: Principal, projectId: string) {
+      await ownedProject(db, principal, projectId);
+      const raw = await redis.get(choiceKey(principal, projectId));
+      return { items: raw ? choiceSchema.parse(JSON.parse(raw)) : [], pending: raw !== null };
+    },
+    async selectInstallation(principal: Principal, projectId: string, installationId: number) {
+      await ownedProject(db, principal, projectId);
+      const raw = await redis.get(choiceKey(principal, projectId));
+      if (!raw || !choiceSchema.parse(JSON.parse(raw)).some(item => item.id === installationId)) throw new AppError('INVALID_INPUT', 'Account selection expired. Connect GitHub again.');
+      const started = await states.start(principal, projectId, bindingFor('github').adapter, installationId);
+      await redis.del(choiceKey(principal, projectId));
+      return started;
     },
     async providerContext(principal: Principal, projectId: string, accountId: string, requestId: string, provider: string): Promise<AuthorizedProviderContext> {
       await ownedProject(db, principal, projectId);

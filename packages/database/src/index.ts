@@ -3,8 +3,8 @@ import type { PoolClient, QueryResultRow } from 'pg';
 import type { Principal } from '../../contracts/src/index.ts';
 import { AppError } from '../../contracts/src/index.ts';
 
-export function createPool(connectionString: string) {
-  return new pg.Pool({ connectionString, max: 12, connectionTimeoutMillis: 5_000, idleTimeoutMillis: 30_000, statement_timeout: 10_000, application_name: 'connecthub' });
+export function createPool(connectionString: string, max = 12) {
+  return new pg.Pool({ connectionString, max, connectionTimeoutMillis: 5_000, idleTimeoutMillis: 30_000, statement_timeout: 10_000, application_name: 'connecthub' });
 }
 export type Database = ReturnType<typeof createPool>;
 export async function transaction<T>(db: Database, fn: (client: PoolClient) => Promise<T>): Promise<T> {

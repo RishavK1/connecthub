@@ -79,8 +79,9 @@ test('Netlify adapter never starts fixture or production applications and suppre
   assert.equal(started, true); assert.equal(result.statusCode, 503); assert.ok(!result.body.includes('synthetic-secret'));
 });
 
-test('Lambda adapter preserves raw request bytes, origin, query and authorization and closes resources', async () => {
+test('Lambda adapter preserves request fields and reuses infrastructure across warm invocations', async () => {
   let closed = 0;
+  let started = 0;
   const server = createServer(async (req, res) => {
     const chunks: Buffer[] = [];
     for await (const chunk of req) chunks.push(Buffer.from(chunk));
@@ -88,14 +89,18 @@ test('Lambda adapter preserves raw request bytes, origin, query and authorizatio
     res.setHeader('content-type', 'application/json');
     res.end(JSON.stringify({ url: req.url, body: Buffer.concat(chunks).toString(), authorization: req.headers.authorization, origin: req.headers.origin }));
   });
-  const start = (async () => ({ app: { getHttpServer: () => server }, close: async () => { closed++; } })) as unknown as Parameters<typeof netlifyHandler>[1];
+  const start = (async () => { started++; return { app: { getHttpServer: () => server }, close: async () => { closed++; } }; }) as unknown as Parameters<typeof netlifyHandler>[1];
   const raw = '{ "signed": true }\n';
-  const response = await netlifyHandler(() => env, start)({ httpMethod: 'POST', path: '/v1/example', headers: {
+  const invoke = netlifyHandler(() => env, start);
+  const event = { httpMethod: 'POST', path: '/v1/example', headers: {
     authorization: 'Bearer synthetic', origin: env.WEB_ORIGIN, 'content-type': 'application/json' },
-    queryStringParameters: { limit: '2' }, body: Buffer.from(raw).toString('base64'), isBase64Encoded: true }, {}) as { statusCode: number; body: string };
+    queryStringParameters: { limit: '2' }, body: Buffer.from(raw).toString('base64'), isBase64Encoded: true };
+  const response = await invoke(event, {}) as { statusCode: number; body: string };
   assert.equal(response.statusCode, 200);
   assert.deepEqual(JSON.parse(response.body), { url: '/v1/example?limit=2', body: raw, authorization: 'Bearer synthetic', origin: env.WEB_ORIGIN });
-  assert.equal(closed, 1); assert.equal(server.listening, false);
+  const next = await invoke({ ...event, headers: { ...event.headers, authorization: 'Bearer second' } }, {}) as { statusCode: number; body: string };
+  assert.equal(JSON.parse(next.body).authorization, 'Bearer second');
+  assert.equal(started, 1); assert.equal(closed, 0); assert.equal(server.listening, false);
 });
 
 test('Lambda bridge preserves headers through the actual MCP SDK Node/Web transport', async () => {
@@ -120,4 +125,19 @@ test('Lambda bridge preserves headers through the actual MCP SDK Node/Web transp
   assert.equal(JSON.parse(result.body).result.serverInfo.name, 'lambda-header-regression');
   const duplicate = await invoke({ ...event, multiValueHeaders: { 'content-type': ['application/json', 'text/plain'] } }, {}) as { statusCode: number };
   assert.equal(duplicate.statusCode, 400);
+});
+
+test('warm startup failures are not cached and a later request retries safely', async () => {
+  let starts = 0;
+  const server = createServer((_req, res) => { res.end('ready'); });
+  const start = (async () => {
+    if (++starts === 1) throw new Error('synthetic startup unavailable');
+    return { app: { getHttpServer: () => server }, close: async () => {} };
+  }) as unknown as Parameters<typeof netlifyHandler>[1];
+  const invoke = netlifyHandler(() => env, start);
+  const event = { httpMethod: 'GET', path: '/health/ready', headers: {}, body: '' };
+  assert.equal((await invoke(event, {}) as { statusCode: number }).statusCode, 503);
+  assert.equal((await invoke(event, {}) as { statusCode: number }).statusCode, 200);
+  assert.equal((await invoke(event, {}) as { statusCode: number }).statusCode, 200);
+  assert.equal(starts, 2);
 });

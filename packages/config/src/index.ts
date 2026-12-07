@@ -54,6 +54,7 @@ const envSchema = z.object({
   NEXT_PUBLIC_RAZORPAY_KEY_ID: optional,
   BILLING_ENABLED: z.enum(['true', 'false']).default('false').transform(v => v === 'true'),
   GITHUB_APP_CLIENT_ID: optional, GITHUB_APP_CLIENT_SECRET: optional,
+  GITHUB_APP_SLUG: z.string().regex(/^(?:[a-z0-9]+(?:-[a-z0-9]+)*)?$/).max(100).default(''),
   NOTION_CLIENT_ID: optional, NOTION_CLIENT_SECRET: optional,
   NOTION_VERIFIED_CAPABILITIES: optional,
   LINEAR_CLIENT_ID: optional, LINEAR_CLIENT_SECRET: optional,
