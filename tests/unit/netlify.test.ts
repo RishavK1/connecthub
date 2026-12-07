@@ -8,6 +8,9 @@ import { parseConfig, ConfigurationError } from '../../packages/config/src/index
 import { netlifyHandler } from '../../apps/api/src/netlify.ts';
 import { checkNetlify } from '../../scripts/check-netlify.ts';
 import { inspectRequest } from '../../apps/api/src/http/input.ts';
+import { readBody } from '../../apps/api/src/http/input.ts';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 
 const ref = 'a'.repeat(20);
 const env = { ...parseEnv(readFileSync('.env.example', 'utf8')), APP_MODE: 'auth-test', AUTH_HOSTING: 'netlify',
@@ -93,4 +96,28 @@ test('Lambda adapter preserves raw request bytes, origin, query and authorizatio
   assert.equal(response.statusCode, 200);
   assert.deepEqual(JSON.parse(response.body), { url: '/v1/example?limit=2', body: raw, authorization: 'Bearer synthetic', origin: env.WEB_ORIGIN });
   assert.equal(closed, 1); assert.equal(server.listening, false);
+});
+
+test('Lambda bridge preserves headers through the actual MCP SDK Node/Web transport', async () => {
+  const server = createServer(async (req, res) => {
+    try {
+      inspectRequest(req, env.API_ORIGIN);
+      const body = await readBody(req);
+      const mcp = new McpServer({ name: 'lambda-header-regression', version: '1.0.0' });
+      const transport = new StreamableHTTPServerTransport({ enableJsonResponse: true });
+      res.once('close', () => { void transport.close(); void mcp.close(); });
+      await mcp.connect(transport);
+      await transport.handleRequest(req, res, body);
+    } catch { res.statusCode = 400; res.end(); }
+  });
+  const start = (async () => ({ app: { getHttpServer: () => server }, close: async () => {} })) as unknown as Parameters<typeof netlifyHandler>[1];
+  const invoke = netlifyHandler(() => env, start);
+  const event = { httpMethod: 'POST', path: '/mcp', headers: { host: new URL(env.API_ORIGIN).host,
+    'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'test', version: '1' } } }) };
+  const result = await invoke(event, {}) as { statusCode: number; body: string };
+  assert.equal(result.statusCode, 200);
+  assert.equal(JSON.parse(result.body).result.serverInfo.name, 'lambda-header-regression');
+  const duplicate = await invoke({ ...event, multiValueHeaders: { 'content-type': ['application/json', 'text/plain'] } }, {}) as { statusCode: number };
+  assert.equal(duplicate.statusCode, 400);
 });
