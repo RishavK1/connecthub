@@ -15,10 +15,12 @@ import { connectionService } from './modules/connections/service.ts';
 import { keyService } from './modules/mcp/keys.ts';
 import { policyService } from './modules/mcp/policy.ts';
 import { invocationService } from './modules/usage/admission.ts';
+import { authorizationServerDiscovery } from './modules/mcp/discovery.ts';
+import { clerkMcpVerifier, mcpOAuthService, mcpScope, type McpOAuthVerifier } from './modules/mcp/oauth.ts';
 import { mcpGateway } from './modules/mcp/gateway.ts';
 import { usageService } from './modules/usage/service.ts';
 import { inspectRequest, readBody, readRawBody } from './http/input.ts';
-import { enforceDashboardRate } from './http/rate-limit.ts';
+import { enforceDashboardRate, enforceMcpOAuthVerificationRate } from './http/rate-limit.ts';
 import { providerOAuthService, type OAuthBinding } from './modules/oauth/service.ts';
 import { authConfigService } from './modules/auth-configs/service.ts';
 import { applicationRuntime, localResource } from './runtime.ts';
@@ -32,9 +34,11 @@ function send(res: ServerResponse, status: number, body: unknown) {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.end(JSON.stringify(body));
 }
-export async function createApplication(config: Config, options: { oauthBindings?: readonly OAuthBinding[] } = {}) {
+export async function createApplication(config: Config, options: { oauthBindings?: readonly OAuthBinding[]; mcpOAuthVerifier?: McpOAuthVerifier } = {}) {
   // A live-test profile supports real accounts; public production remains a separate launch gate.
   if (config.APP_MODE === 'production') throw new AppError('UNAVAILABLE', 'Production startup is gated until MCP OAuth, deployment and launch verification pass.', 503);
+  if (options.mcpOAuthVerifier && config.APP_MODE !== 'local') throw new Error('Injected MCP OAuth verification forbidden outside local fixtures');
+  if (config.MCP_OAUTH_ENABLED && config.APP_MODE === 'local' && !options.mcpOAuthVerifier) throw new Error('Local OAuth tests require an explicit fixture verifier');
   const deps = resources(config);
   try { await deps.redis.connect(); }
   catch (error) { await deps.close(); throw error; }
@@ -51,10 +55,17 @@ export async function createApplication(config: Config, options: { oauthBindings
   const authConfigs = authConfigService(deps.db, vault);
   const connections = connectionService(config, deps.db, providers?.fixture, providers?.notionFixture, providers?.linearFixture,
     providers?.slackFixture, providers?.calendarFixture, providers?.sheetsFixture, providers?.gmailFixture, providers?.hubspotFixture, oauth, vault);
+  const issuerDiscovery = authorizationServerDiscovery(config);
+  const mcpOAuth = mcpOAuthService(deps.db, config, options.mcpOAuthVerifier ?? clerkMcpVerifier(config));
   const keys = keyService(deps.db, config.DEVELOPMENT_ACCESS === 'github-read-only');
   const policies = policyService(deps.db, runtime.source, config.DEVELOPMENT_ACCESS === 'github-read-only');
   const invocations = invocationService(deps.db, deps.redis, connections, runtime.source, config.DEVELOPMENT_ACCESS === 'github-read-only');
-  const gateway = mcpGateway(deps.db, keys, policies, invocations, config.DEVELOPMENT_OWNER_SUBJECTS.split(',').filter(Boolean));
+  const authenticator = { async authenticate(token: string) {
+    if (token.startsWith('ch_mcp_')) return keys.authenticate(token);
+    if (config.MCP_OAUTH_ENABLED) await enforceMcpOAuthVerificationRate(deps.redis, config.CLERK_MCP_RESOURCE_URL);
+    return mcpOAuth.authenticate(token);
+  } };
+  const gateway = mcpGateway(deps.db, authenticator, policies, invocations, config.DEVELOPMENT_OWNER_SUBJECTS.split(',').filter(Boolean));
   const usage = usageService(deps.db, runtime.source);
   const app = await NestFactory.create(ApplicationModule, { logger: false, bodyParser: false, abortOnError: false });
   app.use(async (req: IncomingMessage, res: ServerResponse) => {
@@ -114,19 +125,24 @@ export async function createApplication(config: Config, options: { oauthBindings
       if (req.method === 'GET' && path === '/health/ready') {
         await deps.db.query('SELECT 1');
         await deps.redis.ping();
-        const migration = await deps.db.query("SELECT name FROM schema_migrations WHERE name=ANY($1::text[])", [['202612050001_foundation', '202612050002_tool_search', '202612050003_billing', '202612070004_github_identity']]);
-        if (migration.rowCount !== 4) throw new AppError('UNAVAILABLE', 'Service not ready.', 503);
+        const migration = await deps.db.query("SELECT name FROM schema_migrations WHERE name=ANY($1::text[])", [['202612050001_foundation', '202612050002_tool_search', '202612050003_billing', '202612070004_github_identity', '202612070005_mcp_oauth']]);
+        if (migration.rowCount !== 5) throw new AppError('UNAVAILABLE', 'Service not ready.', 503);
         send(res, 200, { data: { status: 'ready' } }); return;
       }
       if (config.APP_MODE === 'auth-test' && (path === '/mcp' || path.startsWith('/v1/oauth/') || path === '/v1/webhooks/razorpay')) throw new AppError('UNAVAILABLE', 'Only dashboard authentication is enabled in this test profile. Configure live-test for external connections, MCP and payments.', 503);
       if (path === '/mcp') {
         try { await gateway(req, res, req.method === 'POST' ? await readBody(req) : undefined); }
         catch (error) {
-          if (error instanceof AppError && error.status === 401) res.setHeader('WWW-Authenticate', 'Bearer realm="mcp", error="invalid_token"');
+          if (error instanceof AppError && error.status === 401) res.setHeader('WWW-Authenticate', config.MCP_OAUTH_ENABLED ? `Bearer resource_metadata="${config.API_ORIGIN}/.well-known/oauth-protected-resource/mcp", scope="${mcpScope}"` : 'Bearer realm="mcp", error="invalid_token"');
+          if (config.MCP_OAUTH_ENABLED && error instanceof AppError && error.code === 'PERMISSION_REQUIRED') res.setHeader('WWW-Authenticate', `Bearer error="insufficient_scope", resource_metadata="${config.API_ORIGIN}/.well-known/oauth-protected-resource/mcp", scope="${mcpScope}"`);
           throw error;
         }
         return;
       }
+      if (req.method === 'GET' && ['/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/mcp'].includes(path) && config.MCP_OAUTH_ENABLED) {
+        send(res, 200, { resource: config.CLERK_MCP_RESOURCE_URL, authorization_servers: [config.CLERK_ISSUER], scopes_supported: [mcpScope], bearer_methods_supported: ['header'], resource_name: config.APP_NAME }); return;
+      }
+      if (req.method === 'GET' && path === '/.well-known/oauth-authorization-server' && config.MCP_OAUTH_ENABLED) { send(res, 200, await issuerDiscovery()); return; }
       if (path.startsWith('/.well-known/')) throw new AppError('UNAVAILABLE', 'OAuth authorization-server/resource verification is pending. Use a scoped MCP key in local mode.', 503);
       if (req.method === 'POST' && path === '/v1/local/sign-in') {
         if (origin !== config.WEB_ORIGIN) throw new AppError('FORBIDDEN', 'Dashboard origin required.', 403);
@@ -148,7 +164,12 @@ export async function createApplication(config: Config, options: { oauthBindings
         if (path.includes('/mcp-keys') && req.method === 'POST' && body && typeof body === 'object' && (body as { allowWrite?: unknown }).allowWrite) throw new AppError('FORBIDDEN', 'Development keys must be read-only.', 403);
       }
       let result: unknown;
-      if (req.method === 'GET' && path === '/v1/connection-view') {
+      if (req.method === 'GET' && path === '/v1/mcp-grants') result = await mcpOAuth.list(principal);
+      else if (req.method === 'DELETE' && /^\/v1\/mcp-grants\/[^/]+$/.test(path)) {
+        parseInput(z.strictObject({ confirmation: z.literal('REVOKE OAUTH CLIENT') }), body);
+        result = await mcpOAuth.revoke(principal, parseInput(idSchema, path.split('/')[3]));
+      }
+      else if (req.method === 'GET' && path === '/v1/connection-view') {
         const input = parseInput(z.strictObject({ toolkit: z.enum(['github', 'notion', 'linear', 'slack', 'calendar', 'sheets', 'gmail', 'hubspot']).optional() }), Object.fromEntries(url.searchParams));
         const me = await workspaces.me(principal);
         await ownedProject(deps.db, principal, me.default_project_id);

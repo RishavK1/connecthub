@@ -21,6 +21,9 @@ export type HttpOptions = {
   deadline?: number; maxBytes?: number;
   // Trusted OAuth factories only; never accepted from a tool argument.
   oauthErrorResponses?: boolean;
+  // Trusted Clerk access-token verifier: distinguish bad user tokens from
+  // invalid backend credentials/outages without exposing provider diagnostics.
+  clerkTokenVerification?: boolean;
   allowEmptySuccess?: boolean;
 };
 export function retryDelay(value: string | undefined, now = Date.now()) {
@@ -132,6 +135,8 @@ export function boundedHttp(options: HttpOptions): ProviderHttp {
           return { data: { error: code }, headers: {} };
         }
       }
+      if (options.clerkTokenVerification && [400, 404].includes(response.status)) throw new AppError('UNAUTHENTICATED', 'OAuth access token invalid.', 401);
+      if (options.clerkTokenVerification && [401, 403].includes(response.status)) throw new AppError('UNAVAILABLE', 'Authorization verification service unavailable.', 503);
       if (response.status === 401) throw new AppError('RECONNECT_REQUIRED', 'Provider credential expired or revoked. Reconnect the account.', 403);
       if (response.status === 403) throw new AppError('PERMISSION_REQUIRED', 'Provider denied this request. Check the installation, membership and permissions.', 403);
       if (response.status === 429) throw new AppError('RATE_LIMITED', 'Provider rate limit reached. Wait before retrying; writes are never automatically replayed.', 429);

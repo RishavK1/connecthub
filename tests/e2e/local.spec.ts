@@ -293,3 +293,32 @@ for (const width of [360, 768, 1280, 1536]) test(`responsive, keyboard and acces
     await expect(page.getByRole('navigation', { name: 'Mobile dashboard' })).toBeVisible();
   }
 });
+
+test('OAuth client controls show local access separately and block it with confirmation without exposing tokens', async ({ page }) => {
+  const { readFileSync } = await import('node:fs');
+  const { parseEnv } = await import('node:util');
+  const { createPool } = await import('../../packages/database/src/index.ts');
+  const env = parseEnv(readFileSync('.env','utf8'));
+  const url = new URL(env.DATABASE_URL!);
+  if (env.APP_MODE !== 'local' || url.hostname !== 'localhost' || url.port !== '15432' || url.pathname !== '/connect') throw new Error('Disposable local fixture profile required');
+  const db = createPool(env.DATABASE_URL!);
+  let grantId: string | undefined;
+  const clientId = `client_browser_fixture_${Date.now()}`;
+  try {
+    await page.goto('/sign-in');await page.getByRole('button',{name:'Continue as Alice'}).click();
+    await expect(page.getByRole('heading',{name:'Your connected tools'})).toBeVisible();
+    const token = await page.evaluate(()=>sessionStorage.getItem('connecthub.local-session'));
+    const response = await page.request.get('http://localhost:4000/v1/me',{headers:{Authorization:`Bearer ${token}`}});
+    const me=(await response.json()).data;
+    grantId=(await db.query(`INSERT INTO mcp_grants(workspace_id,project_id,user_id,issuer,client_id,scopes,expires_at,last_used_at)
+      SELECT w.id,p.id,w.owner_user_id,'https://oauth-fixture.invalid',$3,'["mcp:tools"]',now()+interval '1 hour',now()
+      FROM workspaces w JOIN projects p ON p.workspace_id=w.id WHERE w.id=$1 AND p.id=$2 RETURNING mcp_grants.id`,[me.workspace_id,me.default_project_id,clientId])).rows[0].id;
+    await page.goto('/app/settings');
+    const row=page.getByRole('listitem').filter({has:page.getByText(clientId,{exact:true})});
+    await expect(row).toBeVisible();
+    page.once('dialog',dialog=>dialog.accept());await row.getByRole('button',{name:'Revoke OAuth client'}).click();
+    await expect(row).toContainText('Blocked locally');await expect(row.getByRole('button',{name:'Revoke OAuth client'})).toBeDisabled();
+    expect((await db.query('SELECT revoked_at FROM mcp_grants WHERE id=$1',[grantId])).rows[0].revoked_at).toBeTruthy();
+    await page.getByRole('button',{name:'Sign out',exact:true}).first().click();await page.getByRole('button',{name:'Continue as Bob'}).click();await page.goto('/app/settings');await expect(page.getByText(clientId,{exact:true})).toHaveCount(0);
+  } finally { if(grantId) await db.query('DELETE FROM mcp_grants WHERE id=$1 AND client_id=$2',[grantId,clientId]);await db.end(); }
+});

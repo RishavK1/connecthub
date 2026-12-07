@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { Redis } from 'ioredis';
 import { AppError, type Principal } from '../../../../packages/contracts/src/index.ts';
 const consume = `
@@ -16,4 +17,11 @@ export async function enforceDashboardRate(redis: Redis, principal: Principal, m
   const key = `dashboard:${principal.workspaceId}:${principal.userId}:${bucket}`;
   const count = Number(await redis.eval(consume, 1, key));
   if (count > cap) throw new AppError('RATE_LIMITED', 'Dashboard request limit reached. Retry in one minute.', 429);
+}
+
+// Bound requests to the external authorization verifier, including bad-token
+// attempts. This shared Redis counter does not trust forwarded IP headers.
+export async function enforceMcpOAuthVerificationRate(redis: Redis, resource: string) {
+  const key = `mcp:oauth:verification:${createHash('sha256').update(resource).digest('hex')}`;
+  if (Number(await redis.eval(consume, 1, key)) > 120) throw new AppError('RATE_LIMITED', 'OAuth verification capacity reached. Retry in one minute.', 429);
 }

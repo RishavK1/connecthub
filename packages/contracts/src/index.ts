@@ -24,7 +24,7 @@ export const authConfigInputSchema = z.strictObject({
 export const authConfigCreateSchema = authConfigInputSchema.extend({ confirmation: z.literal('STORE OAUTH CLIENT') });
 export const authConfigDisableSchema = z.strictObject({ confirmation: z.literal('DISABLE AUTH CONFIG') });
 export type Principal = { userId: string; workspaceId: string; subject: string; authenticatedAt: number };
-export type ProjectPrincipal = Principal & { projectId: string; keyId?: string; allowWrite: boolean; allowedToolIds?: string[] | undefined };
+export type ProjectPrincipal = Principal & { projectId: string; keyId?: string; grantId?: string; allowWrite: boolean; allowedToolIds?: string[] | undefined };
 export type ErrorCode = 'INVALID_INPUT' | 'UNAUTHENTICATED' | 'FORBIDDEN' | 'NOT_FOUND' | 'CONFLICT' | 'LIMIT_EXCEEDED' | 'QUOTA_EXCEEDED' | 'RATE_LIMITED' | 'UNAVAILABLE' | 'PROVIDER_ERROR' | 'PERMISSION_REQUIRED' | 'RECONNECT_REQUIRED' | 'INTERNAL_ERROR';
 export class AppError extends Error {
   readonly code: ErrorCode;

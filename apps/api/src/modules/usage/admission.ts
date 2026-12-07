@@ -47,7 +47,13 @@ export function invocationService(db: Database, redis: Redis, connections: Retur
       try {
         const admitted = await transaction(db, async client => {
           await ownedProject(client, principal, principal.projectId, true);
-          const key = await client.query(
+          if (Boolean(principal.keyId) === Boolean(principal.grantId)) throw new AppError('UNAUTHENTICATED', 'One MCP authorization is required.', 401);
+          const key = principal.grantId ? await client.query(
+            `SELECT id,false AS allow_write,NULL::jsonb AS allowed_tool_ids FROM mcp_grants
+             WHERE id=$1 AND workspace_id=$2 AND project_id=$3 AND user_id=$4 AND revoked_at IS NULL AND expires_at>now()
+             AND scopes ? 'mcp:tools' FOR UPDATE`,
+            [principal.grantId,principal.workspaceId,principal.projectId,principal.userId],
+          ) : await client.query(
             `SELECT id,allow_write,allowed_tool_ids FROM mcp_api_keys WHERE id=$1 AND workspace_id=$2 AND project_id=$3 AND user_id=$4
              AND revoked_at IS NULL AND disabled_at IS NULL AND expires_at>now() FOR UPDATE`,
             [principal.keyId, principal.workspaceId, principal.projectId, principal.userId],

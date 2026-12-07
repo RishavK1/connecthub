@@ -8,6 +8,7 @@ export function managementOpenApi(origin: string) {
     checkConnection: z.strictObject({}),
     disconnect: z.strictObject({ confirmation: z.literal('DISCONNECT') }), revoke: z.strictObject({ confirmation: z.literal('REVOKE KEY') }),
     rotateKey: keyRotateRequestSchema,
+    revokeOAuth: z.strictObject({ confirmation: z.literal('REVOKE OAUTH CLIENT') }),
     authConfig: authConfigCreateSchema,
     disableAuthConfig: authConfigDisableSchema,
     billingCheckout: z.strictObject({ confirmation: z.literal('START CHECKOUT') }),
@@ -33,8 +34,14 @@ export function managementOpenApi(origin: string) {
     if (schema) operation.requestBody = { required: true, content: { 'application/json': { schema: z.toJSONSchema(schemas[schema], { target: 'draft-2020-12', io: 'input' }) } } };
     (paths[path] ??= {})[method.toLowerCase()] = operation;
   }
+  add('/v1/mcp-grants', 'GET', 'Owned OAuth clients and local access decisions; no tokens');
+  add('/v1/mcp-grants/{grantId}', 'DELETE', 'Block this owner/client locally including refreshed tokens; upstream authorization remains', 'revokeOAuth');
   add('/health/live', 'GET', 'Process liveness', undefined, true);
   add('/health/ready', 'GET', 'Database/cache/migration readiness', undefined, true);
+  for (const path of ['/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/mcp', '/.well-known/oauth-authorization-server']) {
+    add(path, 'GET', 'Public OAuth discovery; unavailable until the approved-client OAuth profile is enabled', undefined, true);
+    paths[path]!.get!.responses['200'] = { description: 'OAuth metadata document (not a management data envelope).', content: { 'application/json': { schema: { type: 'object' } } } };
+  }
   add('/v1/local/sign-in', 'POST', 'Explicit local demo identity; nonlocal unavailable', 'demo', true);
   add('/v1/local/sign-out', 'POST', 'Revoke local dashboard session');
   add('/v1/me', 'GET', 'Current owner/workspace/default project/entitlements');
@@ -116,7 +123,7 @@ export function managementOpenApi(origin: string) {
   add('/v1/local/billing/simulate', 'POST', 'Local-only payment simulation; never available in live profiles', 'billingSimulate');
   return {
     openapi: '3.1.0',
-    info: { title: 'ConnectHub implemented management API', version: '0.1.0', description: 'Local fixtures and private live-test management. Public production remains gated. No standalone tool invocation REST API. MCP uses the official SDK at /mcp with scoped keys; MCP OAuth is unavailable. Provider OAuth requires configured profile-matched platform credentials. Private billing uses Razorpay test mode only. Dashboard mutations require the exact configured Origin header.' },
+    info: { title: 'ConnectHub implemented management API', version: '0.1.0', description: 'Local fixtures and private live-test management. Public production remains gated. No standalone tool invocation REST API. MCP uses the official SDK at /mcp with scoped keys or explicitly enabled approved-client OAuth. OAuth access is read-only and bound to the existing owner default project. Provider OAuth requires configured profile-matched platform credentials. Private billing uses Razorpay test mode only. Dashboard mutations require the exact configured Origin header.' },
     servers: [{ url: origin }],
     paths,
     components: {

@@ -33,6 +33,8 @@ const envSchema = z.object({
   CLERK_SECRET_KEY: optional,
   CLERK_ISSUER: optional,
   CLERK_MCP_RESOURCE_URL: z.string().url(),
+  MCP_OAUTH_ENABLED: z.enum(['true', 'false']).default('false').transform(value => value === 'true'),
+  MCP_OAUTH_CLIENT_IDS: optional,
   DATABASE_URL: z.string().url(),
   AUTH_DATABASE_PROVIDER: z.enum(['local', 'supabase']).default('local'),
   DATABASE_SCHEMA: z.enum(['public', 'connecthub']).default('public'),
@@ -72,6 +74,14 @@ const envSchema = z.object({
   const loopback = (value: string) => ['localhost', '127.0.0.1', '[::1]'].includes(new URL(value).hostname);
   if (env.APP_MODE === 'local' || env.APP_MODE === 'auth-test') {
     if (env.VAULT_BACKEND !== 'kms' || env.SERVER_VAULT_KEYRING || env.SERVER_VAULT_ACTIVE_KEY_ID) fail('VAULT_BACKEND', 'Server vault unavailable in fixture/auth-only profiles');
+  }
+  if (env.MCP_OAUTH_ENABLED) {
+    if (env.APP_MODE === 'auth-test') fail('MCP_OAUTH_ENABLED', 'OAuth access disabled during dashboard-only authentication testing');
+    const clients = env.MCP_OAUTH_CLIENT_IDS.split(',').map(value => value.trim());
+    if (!env.CLERK_ISSUER.startsWith('https://') || clients.length > 20 || !clients.length || clients.some(value => {
+      if (/^[A-Za-z0-9_-]{1,256}$/.test(value)) return false;
+      try { const url = new URL(value); return url.protocol !== 'https:' || Boolean(url.username || url.password || url.search || url.hash) || value.length > 2048; } catch { return true; }
+    })) fail('MCP_OAUTH_CLIENT_IDS', 'OAuth requires a canonical issuer and an explicit bounded client allowlist');
   }
   const githubDevelopment = env.APP_MODE === 'live-test' && env.AUTH_HOSTING === 'netlify' && env.DEVELOPMENT_ACCESS === 'github-read-only';
   if (env.DEVELOPMENT_ACCESS !== 'none' && !githubDevelopment) fail('DEVELOPMENT_ACCESS', 'GitHub development access requires the explicit Netlify live-test profile');

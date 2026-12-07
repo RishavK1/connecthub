@@ -3,13 +3,13 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { z } from 'zod';
 import { AppError } from '../../../../../packages/contracts/src/index.ts';
-import type { keyService } from './keys.ts';
+import type { ProjectPrincipal } from '../../../../../packages/contracts/src/index.ts';
 import type { policyService } from './policy.ts';
 import type { invocationService } from '../usage/admission.ts';
 import { ownedProject, type Database } from '../../../../../packages/database/src/index.ts';
 import { bearer } from '../identity/service.ts';
 
-export function mcpGateway(db: Database, keys: ReturnType<typeof keyService>, policies: ReturnType<typeof policyService>, invocations: ReturnType<typeof invocationService>, developmentOwners: readonly string[] = []) {
+export function mcpGateway(db: Database, keys: { authenticate(token: string): Promise<ProjectPrincipal> }, policies: ReturnType<typeof policyService>, invocations: ReturnType<typeof invocationService>, developmentOwners: readonly string[] = []) {
   return async (req: IncomingMessage, res: ServerResponse, body: unknown) => {
     const principal = await keys.authenticate(bearer(req.headers.authorization));
     if (developmentOwners.length && !developmentOwners.includes(principal.subject)) throw new AppError('FORBIDDEN', 'This development deployment is restricted to its owner.', 403);

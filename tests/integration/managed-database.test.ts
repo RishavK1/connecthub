@@ -28,8 +28,8 @@ test('managed database roles authenticate with SCRAM; private migrations and run
     const input = { runtimeVerifier: scramVerifier(runtimePassword), migrationVerifier: scramVerifier(migrationPassword) };
     await prepareDatabaseRoles(bootstrap, input);
     await prepareDatabaseRoles(bootstrap, input);
-    assert.deepEqual((await migrationPlan(bootstrap,'connecthub')).map(row=>row.status), ['pending','pending','pending','pending']);
-    assert.equal((await migrateDatabase(migrator,true)).length,4);
+    assert.deepEqual((await migrationPlan(bootstrap,'connecthub')).map(row=>row.status), ['pending','pending','pending','pending','pending']);
+    assert.equal((await migrateDatabase(migrator,true)).length,5);
     assert.deepEqual(await migrateDatabase(migrator,true),[]);
     await assertRuntimeDatabaseRole(runtime);
     const alice=await provision(runtime,'user_roleAlice','Role Alice');

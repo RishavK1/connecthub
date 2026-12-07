@@ -52,7 +52,8 @@
     "setup:github": "node scripts/setup-github.ts",
     "backup:vault": "node scripts/backup-server-vault.ts",
     "verify:vault-backup": "node scripts/verify-vault-backup.ts",
-    "test:client": "node scripts/check-mcp-client.mjs"
+    "test:client": "node scripts/check-mcp-client.mjs",
+    "doctor:mcp-oauth": "node --env-file=.env.netlify-github-api scripts/doctor-mcp-oauth.ts"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",
