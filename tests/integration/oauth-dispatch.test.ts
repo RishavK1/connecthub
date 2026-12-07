@@ -42,7 +42,14 @@ test('OAuth HTTP callback to official MCP SDK dispatch: fixed redirect, encrypte
     const complete = async (start: { authorizationUrl: string }) => {
       const url = new URL(start.authorizationUrl);
       const code = fixture.issueCode(url.searchParams.get('code_challenge')!, callbackUri);
-      const path = `/v1/oauth/callback/github?${new URLSearchParams({ state: url.searchParams.get('state')!, code })}`;
+      const path = `/v1/oauth/callback/github?${new URLSearchParams({ state: url.searchParams.get('state')!, code, iss: 'https://github.com/login/oauth' })}`;
+      // Invalid issuer must fail before state consumption or provider exchange,
+      // so the original valid transaction still completes afterward.
+      for (const invalid of [path.replace('github.com%2Flogin%2Foauth', 'attacker.example%2Flogin%2Foauth'), `${path}&iss=https%3A%2F%2Fgithub.com%2Flogin%2Foauth`]) {
+        const rejected = await fetch(base + invalid, { redirect: 'manual' });
+        assert.equal(rejected.status, 400);
+        assert.equal(rejected.headers.get('location'), null);
+      }
       const response = await fetch(base + path, { redirect: 'manual' });
       assert.equal(response.status, 303);
       assert.equal(response.headers.get('referrer-policy'), 'no-referrer');
@@ -96,7 +103,7 @@ test('OAuth callback/start routes fail closed without bindings or authentication
     await app.app.listen(0, '127.0.0.1');
     const base = `http://127.0.0.1:${app.app.getHttpServer().address().port}`;
     const state = 'a'.repeat(43);
-    for (const suffix of ['&redirect_uri=https://evil.example', '&state=duplicate', '&code=second']) {
+    for (const suffix of ['&redirect_uri=https://evil.example', '&state=duplicate', '&code=second', '&iss=https://attacker.example', '&iss=https://github.com/login/oauth/']) {
       const response = await fetch(`${base}/v1/oauth/callback/github?state=${state}&code=fixture${suffix}`, { redirect: 'manual' });
       assert.equal(response.status, 400);
       assert.equal(response.headers.get('location'), null);

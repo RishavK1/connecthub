@@ -96,6 +96,9 @@ export async function createApplication(config: Config, options: { oauthBindings
           state: z.string().regex(/^[A-Za-z0-9_-]{43}$/), code: z.string().min(1).max(512).optional(),
           error: z.string().regex(/^[a-zA-Z0-9_]{1,80}$/).optional(),
           error_description: z.string().max(1024).optional(),
+          // RFC 9207 issuer identification: never trust arbitrary issuers or
+          // use this value to select token endpoints. GitHub uses this exact issuer.
+          iss: path.endsWith('/github') ? z.literal('https://github.com/login/oauth').optional() : z.never().optional(),
           // Google may echo these metadata fields. They never affect grants.
           scope: z.string().max(16384).optional(), authuser: z.string().max(10).optional(),
           prompt: z.string().max(100).optional(), hd: z.string().max(253).optional(),
