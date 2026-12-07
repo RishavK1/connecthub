@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { parseConfig } from '../../packages/config/src/index.ts';
 import { createApplication } from '../../apps/api/src/app.ts';
+import { transaction } from '../../packages/database/src/index.ts';
+import { reconcileGithubAccounts } from '../../apps/api/src/modules/oauth/github-accounts.ts';
 import { provision } from '../../packages/database/src/provision.ts';
 import { credentialVault, localKeyWrapper } from '../../apps/api/src/modules/vault/vault.ts';
 import { oauthStateService } from '../../apps/api/src/modules/oauth/state.ts';
@@ -34,6 +36,7 @@ async function harness() {
   const callback = oauthCallbackService(app.db, vault, states, origin);
   const pending = async (accountId?: string) => {
     const url = new URL((await states.start(owner, project, adapter, 1, accountId)).authorizationUrl);
+    assert.equal(url.searchParams.get('prompt'), 'select_account');
     return { state: url.searchParams.get('state')!, code: app.fixture.issueCode(url.searchParams.get('code_challenge')!, callbackUri) };
   };
   const initial = await pending();
@@ -155,4 +158,61 @@ for (const replacement of ['reconnect', 'refresh_version'] as const) test(`late 
     await assert.rejects(() => pending, { code: 'RECONNECT_REQUIRED' });
     assert.equal((await app.db.query('SELECT status FROM connected_accounts WHERE id=$1', [account.id])).rows[0].status, 'active');
   } finally { release(); await app.close(); }
+});
+
+test('repeated and concurrent GitHub Connect callbacks reuse the same user/installation without consuming extra accounts', async () => {
+  const h = await harness();
+  try {
+    const before = (await h.app.db.query('SELECT credential_id FROM connected_accounts WHERE id=$1', [h.account.id])).rows[0].credential_id;
+    const first = await h.pending();
+    const second = await h.pending();
+    const results = await Promise.all([h.callback(h.adapter, first.state, first.code), h.callback(h.adapter, second.state, second.code)]);
+    assert.ok(results.every(result => result.connection.id === h.account.id && result.outcome === 'reconnected'));
+    assert.equal((await h.app.db.query("SELECT count(*)::int n FROM connected_accounts WHERE workspace_id=$1 AND status='active'", [h.owner.workspaceId])).rows[0].n, 1);
+    assert.equal((await h.app.db.query('SELECT count(*)::int n FROM credentials WHERE workspace_id=$1', [h.owner.workspaceId])).rows[0].n, 1);
+    assert.equal((await h.app.db.query('SELECT id FROM credentials WHERE id=$1', [before])).rowCount, 0);
+    assert.equal((await h.app.db.query('SELECT connected_account_id FROM project_defaults WHERE project_id=$1', [h.project])).rows[0].connected_account_id, h.account.id);
+    assert.equal((await h.app.db.query('SELECT provider_installation_id FROM connected_accounts WHERE id=$1', [h.account.id])).rows[0].provider_installation_id, 1);
+    const next = await h.pending();
+    const anotherInstallation = { ...h.adapter, identify: async () => ({ reference: '1', label: 'Fixture organization', permissions: ['metadata:read', 'issues:read'], installationId: 2 }) };
+    // The fixture user ID comes from the adapter, never the account's label.
+    const sameRef = (await h.app.db.query('SELECT provider_account_ref FROM connected_accounts WHERE id=$1', [h.account.id])).rows[0].provider_account_ref;
+    anotherInstallation.identify = async () => ({ reference: sameRef, label: 'Fixture organization', permissions: ['metadata:read', 'issues:read'], installationId: 2 });
+    const start = new URL((await h.states.start(h.owner, h.project, anotherInstallation, 0)).authorizationUrl);
+    const code = h.app.fixture.issueCode(start.searchParams.get('code_challenge')!, 'https://api.example.test/v1/oauth/callback/github');
+    const other = await h.callback(anotherInstallation, start.searchParams.get('state')!, code);
+    assert.notEqual(other.connection.id, h.account.id);
+    assert.equal((await h.app.db.query("SELECT count(*)::int n FROM connected_accounts WHERE workspace_id=$1 AND status='active'", [h.owner.workspaceId])).rows[0].n, 2);
+    // Consume the unused pending state without persisting a third account.
+    await h.callback(h.adapter, next.state, next.code);
+    assert.equal((await h.app.db.query("SELECT count(*)::int n FROM connected_accounts WHERE workspace_id=$1 AND status='active'", [h.owner.workspaceId])).rows[0].n, 2);
+  } finally { await h.app.close(); }
+});
+
+test('legacy GitHub duplicate repair retains selected connection and token, retires duplicate locally, enforces identity constraint and denies foreign owner', async () => {
+  const h = await harness();
+  try {
+    const account = (await h.app.db.query('SELECT * FROM connected_accounts WHERE id=$1', [h.account.id])).rows[0];
+    const old = (await h.app.db.query('SELECT * FROM credentials WHERE id=$1', [account.credential_id])).rows[0];
+    const tokens = await h.vault.decrypt(old, { credentialId: old.id, workspaceId: h.owner.workspaceId, projectId: h.project, provider: 'github', schemaVersion: 1 });
+    const id = randomUUID();
+    const envelope = await h.vault.encrypt(tokens, { credentialId: id, workspaceId: h.owner.workspaceId, projectId: h.project, provider: 'github', schemaVersion: 1 });
+    await h.app.db.query('UPDATE connected_accounts SET provider_installation_id=NULL WHERE id=$1', [account.id]);
+    await h.app.db.query(`INSERT INTO credentials(id,workspace_id,project_id,provider,ciphertext,nonce,tag,wrapped_dek,key_id,version,schema_version)
+      VALUES($1,$2,$3,'github',$4,$5,$6,$7,$8,1,1)`, [id,h.owner.workspaceId,h.project,envelope.ciphertext,envelope.nonce,envelope.tag,envelope.wrapped_dek,envelope.key_id]);
+    const duplicate = (await h.app.db.query(`INSERT INTO connected_accounts(workspace_id,project_id,owner_user_id,toolkit_slug,provider_account_ref,label,status,scopes,credential_id,source)
+      VALUES($1,$2,$3,'github',$4,'Duplicate label','active',$5,$6,'fixture') RETURNING id`, [h.owner.workspaceId,h.project,h.owner.userId,account.provider_account_ref,JSON.stringify(account.scopes),id])).rows[0];
+    const other = await provision(h.app.db, `test:duplicate-other:${randomUUID()}`, 'Other');
+    await assert.rejects(() => transaction(h.app.db, client => reconcileGithubAccounts(client,h.vault,other,h.project,'fixture')), { code: 'NOT_FOUND' });
+    const providerCalls = h.app.fixture.calls.length;
+    const result = await transaction(h.app.db, client => reconcileGithubAccounts(client,h.vault,h.owner,h.project,'fixture'));
+    assert.deepEqual(result, { retained: 1, merged: 1 });
+    assert.equal(h.app.fixture.calls.length, providerCalls);
+    assert.equal((await h.app.db.query('SELECT status FROM connected_accounts WHERE id=$1', [duplicate.id])).rows[0].status, 'revoked');
+    assert.equal((await h.app.db.query('SELECT id FROM credentials WHERE id=$1', [id])).rowCount, 0);
+    assert.equal((await h.app.db.query('SELECT credential_id FROM connected_accounts WHERE id=$1', [account.id])).rows[0].credential_id, old.id);
+    await assert.rejects(() => h.app.db.query(`INSERT INTO connected_accounts(workspace_id,project_id,owner_user_id,toolkit_slug,provider_account_ref,label,status,scopes,source,provider_installation_id)
+      VALUES($1,$2,$3,'github',$4,'Duplicate','active','[]','fixture',1)`, [h.owner.workspaceId,h.project,h.owner.userId,account.provider_account_ref]), { code: '23505' });
+    assert.deepEqual(await transaction(h.app.db, client => reconcileGithubAccounts(client,h.vault,h.owner,h.project,'fixture')), { retained: 1, merged: 0 });
+  } finally { await h.app.close(); }
 });

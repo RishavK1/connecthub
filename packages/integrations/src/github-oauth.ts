@@ -40,7 +40,7 @@ export function githubOAuthAdapter(options: {
     authorizationUrl(input) {
       if (input.callbackUri !== options.callbackUri || !/^[A-Za-z0-9_-]{43}$/.test(input.state) || !/^[A-Za-z0-9_-]{43}$/.test(input.challenge)) throw new AppError('INVALID_INPUT', 'Invalid OAuth initiation.');
       const url = new URL('https://github.com/login/oauth/authorize');
-      url.search = new URLSearchParams({ client_id: options.clientId, redirect_uri: options.callbackUri, state: input.state, scope: 'offline_access', code_challenge: input.challenge, code_challenge_method: 'S256' }).toString();
+      url.search = new URLSearchParams({ client_id: options.clientId, redirect_uri: options.callbackUri, state: input.state, scope: 'offline_access', prompt: 'select_account', code_challenge: input.challenge, code_challenge_method: 'S256' }).toString();
       return url.toString();
     },
     async exchange(input) {

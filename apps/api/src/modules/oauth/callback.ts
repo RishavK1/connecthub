@@ -8,6 +8,7 @@ import type { credentialVault, Envelope } from '../vault/vault.ts';
 import { providerCredentialSchema } from './refresh.ts';
 import type { oauthStateService } from './state.ts';
 import { InstallationChoiceRequired } from '../../../../../packages/integration-core/src/oauth.ts';
+import { reconcileGithubAccounts } from './github-accounts.ts';
 export class InstallationChoicePending extends Error {}
 export function oauthCallbackService(db: Database, vault: ReturnType<typeof credentialVault>, states: ReturnType<typeof oauthStateService>, apiOrigin: string,
   saveChoices?: (principal: import('../../../../../packages/contracts/src/index.ts').Principal, projectId: string, choices: { id: number; label: string }[]) => Promise<void>) {
@@ -46,10 +47,27 @@ export function oauthCallbackService(db: Database, vault: ReturnType<typeof cred
       const id = randomUUID();
       const credential = providerCredentialSchema.parse({ ...tokens, installationId, ...(identity.senderEmail ? { senderEmail: identity.senderEmail } : {}) });
       const envelope = await vault.encrypt(credential, { credentialId: id, workspaceId: bound.principal.workspaceId, projectId: bound.projectId, provider: adapter.provider, schemaVersion: 1 });
+      let reused = false;
       const connection = await transaction(db, async client => {
         await ownedProject(client, bound.principal, bound.projectId, true);
-        if (bound.reconnect) {
-          const target = bound.reconnect;
+        let target = bound.reconnect;
+        if (!target && adapter.provider === 'github') {
+          await reconcileGithubAccounts(client, vault, bound.principal, bound.projectId, adapter.source);
+          const existing = (await client.query<{ id: string; credential_id: string; version: number; provider_account_ref: string }>(
+            `SELECT a.id,a.credential_id,c.version,a.provider_account_ref FROM connected_accounts a
+             JOIN credentials c ON c.id=a.credential_id AND c.workspace_id=a.workspace_id AND c.project_id=a.project_id
+             WHERE a.workspace_id=$1 AND a.project_id=$2 AND a.owner_user_id=$3 AND a.toolkit_slug='github' AND a.source=$4
+             AND a.provider_account_ref=$5 AND a.provider_installation_id=$6 AND a.status IN ('active','needs_reauth','error') FOR UPDATE OF a,c`,
+            [bound.principal.workspaceId, bound.projectId, bound.principal.userId, adapter.source, identity.reference, installationId],
+          )).rows[0];
+          if (existing) {
+            target = { accountId: existing.id, credentialId: existing.credential_id, version: existing.version, reference: existing.provider_account_ref };
+            const old = (await client.query<Envelope>('SELECT * FROM credentials WHERE id=$1 AND workspace_id=$2 AND project_id=$3', [existing.credential_id, bound.principal.workspaceId, bound.projectId])).rows[0]!;
+            previous = providerCredentialSchema.parse(await vault.decrypt(old, { credentialId: existing.credential_id, workspaceId: bound.principal.workspaceId, projectId: bound.projectId, provider: adapter.provider, schemaVersion: 1 }));
+            reused = true;
+          }
+        }
+        if (target) {
           const before = (await client.query<{ scopes: string[] }>(
             `SELECT a.scopes FROM connected_accounts a JOIN credentials c ON c.id=a.credential_id AND c.workspace_id=a.workspace_id AND c.project_id=a.project_id
              WHERE a.id=$1 AND a.workspace_id=$2 AND a.project_id=$3 AND a.owner_user_id=$4 AND a.toolkit_slug=$5 AND a.source=$6
@@ -91,6 +109,7 @@ export function oauthCallbackService(db: Database, vault: ReturnType<typeof cred
           await client.query(`INSERT INTO project_tool_policies(workspace_id,project_id,tool_id,enabled,write_enabled)
             SELECT $1,$2,id,$4,false FROM tools WHERE slug=$3 ON CONFLICT DO NOTHING`, [bound.principal.workspaceId, bound.projectId, tool.slug, tool.risk === 'read' && tool.requiredPermissions.every(permission => identity.permissions.includes(permission))]);
         }
+        if (adapter.provider === 'github') await client.query('UPDATE connected_accounts SET provider_installation_id=$1 WHERE id=$2 AND workspace_id=$3 AND project_id=$4', [installationId, result.rows[0].id, bound.principal.workspaceId, bound.projectId]);
         await audit(client, bound.principal, 'connection.oauth_complete', 'connection', result.rows[0].id);
         return result.rows[0];
       });
@@ -102,7 +121,7 @@ export function oauthCallbackService(db: Database, vault: ReturnType<typeof cred
           } catch { await audit(db, bound.principal, 'oauth.previous_token_cleanup_unconfirmed', 'connection', connection.id); }
         } else await audit(db, bound.principal, 'oauth.previous_grant_cleanup_requires_review', 'connection', connection.id);
       }
-      return { connection, returnPath: bound.returnPath, outcome: bound.reconnect ? 'reconnected' : 'connected' };
+      return { connection, returnPath: bound.returnPath, outcome: bound.reconnect || reused ? 'reconnected' : 'connected' };
     } finally {
       if (!saved) {
         // Revoking a Google project-level grant can break other connections.

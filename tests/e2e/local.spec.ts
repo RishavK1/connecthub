@@ -82,6 +82,11 @@ test('local sign-in, HTTP fixture, write consent, scoped MCP read, metering and 
   await connection.getByRole('button', { name: 'Reconnect fixture', exact: true }).click();
   await expect(page.getByRole('status').filter({ hasText: 'Local fixture reconnected.' })).toBeVisible();
   await expect(connection.getByRole('heading', { name: label, exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Sign out', exact: true }).first().click();
+  await page.getByRole('button', { name: 'Continue as Alice' }).click();
+  await page.goto('/app/connections');
+  await expect(connection).toHaveCount(1);
+  await expect(connection).toContainText('github: active');
   for (const width of [360, 768, 1280, 1536]) {
     await page.setViewportSize({ width, height: 900 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
@@ -89,6 +94,8 @@ test('local sign-in, HTTP fixture, write consent, scoped MCP read, metering and 
   }
   page.once('dialog', dialog => dialog.accept());
   await connection.getByRole('button', { name: 'Disconnect', exact: true }).click();
+  await expect(connection).toHaveCount(0);
+  await page.getByLabel('Show disconnected account history').check();
   await expect(connection.getByRole('button', { name: 'Disconnect', exact: true })).toBeDisabled();
   expect(errors).toEqual([]);
   } finally {
@@ -145,6 +152,8 @@ test('Calendar fixture onboarding shows bounded tools, supports account selectio
   const connection = page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: label, exact: true }) });
   page.once('dialog', dialog => dialog.accept());
   await connection.getByRole('button', { name: 'Disconnect', exact: true }).click();
+  await expect(connection).toHaveCount(0);
+  await page.getByLabel('Show disconnected account history').check();
   await expect(connection.getByRole('button', { name: 'Disconnect', exact: true })).toBeDisabled();
 });
 
@@ -178,6 +187,8 @@ test('Sheets fixture onboarding exposes RAW-write warning without enabling write
   const connection = page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: label, exact: true }) });
   page.once('dialog', dialog => dialog.accept());
   await connection.getByRole('button', { name: 'Disconnect', exact: true }).click();
+  await expect(connection).toHaveCount(0);
+  await page.getByLabel('Show disconnected account history').check();
   await expect(connection.getByRole('button', { name: 'Disconnect', exact: true })).toBeDisabled();
 });
 
@@ -215,6 +226,8 @@ for (const provider of [
   const connection = page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: label, exact: true }) });
   page.once('dialog', dialog => dialog.accept());
   await connection.getByRole('button', { name: 'Disconnect', exact: true }).click();
+  await expect(connection).toHaveCount(0);
+  await page.getByLabel('Show disconnected account history').check();
   await expect(connection.getByRole('button', { name: 'Disconnect', exact: true })).toBeDisabled();
 });
 
